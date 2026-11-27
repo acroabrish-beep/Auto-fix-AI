@@ -1,0 +1,151 @@
+﻿import { describe, it, expect } from 'vitest';
+import {
+  getScenario,
+  solveCircuit,
+  readVoltage,
+  validateReading,
+  SCENARIO_KEYS,
+  NODES,
+  MIN_CRANKING_VOLTAGE_V,
+  MAX_CABLE_DROP_V,
+  MAX_GROUND_DROP_V,
+  CHARGING_MIN_V,
+  CHARGING_MAX_V,
+} from './circuit';
+
+// Expected values were calculated by hand from Ohm's law, independently of the code.
+const TOL = 0.05;
+const near = (actual: number, expected: number, tol = TOL) =>
+  expect(Math.abs(actual - expected)).toBeLessThanOrEqual(tol);
+
+describe('scenarios', () => {
+  it('lists all five scenarios and returns a copy', () => {
+    expect(SCENARIO_KEYS).toHaveLength(5);
+    const a = getScenario('healthy');
+    a.emf = 99;
+    expect(getScenario('healthy').emf).toBe(12.6);
+  });
+});
+
+describe('key off (resting): faults in the cables are invisible', () => {
+  it('healthy battery reads 12.60 V', () => {
+    near(readVoltage(getScenario('healthy'), 'off', 'BAT_POS', 'BAT_NEG'), 12.6);
+  });
+  it('weak battery reads 12.20 V', () => {
+    near(readVoltage(getScenario('weakBattery'), 'off', 'BAT_POS', 'BAT_NEG'), 12.2);
+  });
+  it('loose terminal still reads 12.60 V at the starter terminal', () => {
+    near(readVoltage(getScenario('looseTerminal'), 'off', 'STARTER_POS', 'BAT_NEG'), 12.6);
+  });
+  it('bad ground still reads 0 V between body and battery negative', () => {
+    near(readVoltage(getScenario('badGround'), 'off', 'STARTER_BODY', 'BAT_NEG'), 0);
+  });
+  it('draws no current', () => {
+    expect(solveCircuit(getScenario('healthy'), 'off').currentA).toBe(0);
+  });
+});
+
+describe('cranking', () => {
+  it('healthy: 206.6 A, post 10.95 V, cable drop 0.41 V, ground drop 0.21 V, starter 10.33 V', () => {
+    const r = solveCircuit(getScenario('healthy'), 'cranking');
+    near(r.currentA, 206.6, 0.2);
+    near(r.voltages.BAT_POS, 10.95);
+    near(r.cableDropV, 0.41);
+    near(r.groundDropV, 0.21);
+    near(r.starterVoltageV, 10.33);
+    expect(r.voltages.BAT_POS).toBeGreaterThan(MIN_CRANKING_VOLTAGE_V);
+    expect(r.cableDropV).toBeLessThan(MAX_CABLE_DROP_V);
+    expect(r.groundDropV).toBeLessThan(MAX_GROUND_DROP_V);
+  });
+  it('weak battery: 167.1 A, post 8.86 V (fails the 9.6 V test)', () => {
+    const r = solveCircuit(getScenario('weakBattery'), 'cranking');
+    near(r.currentA, 167.1, 0.2);
+    near(r.voltages.BAT_POS, 8.86);
+    expect(r.voltages.BAT_POS).toBeLessThan(MIN_CRANKING_VOLTAGE_V);
+  });
+  it('loose terminal: battery post looks fine (11.97 V) but the cable drops 7.92 V', () => {
+    const r = solveCircuit(getScenario('looseTerminal'), 'cranking');
+    near(r.currentA, 79.2, 0.2);
+    near(r.voltages.BAT_POS, 11.97);
+    near(r.cableDropV, 7.92);
+    near(r.starterVoltageV, 3.96);
+    expect(r.cableDropV).toBeGreaterThan(MAX_CABLE_DROP_V);
+  });
+  it('voltage drop across the cable equals BAT_POS minus STARTER_POS', () => {
+    const s = getScenario('looseTerminal');
+    near(readVoltage(s, 'cranking', 'BAT_POS', 'STARTER_POS'), 7.92);
+  });
+  it('bad ground: 78.75 A, ground drop 7.88 V', () => {
+    const r = solveCircuit(getScenario('badGround'), 'cranking');
+    near(r.currentA, 78.75, 0.2);
+    near(r.groundDropV, 7.88);
+    near(readVoltage(getScenario('badGround'), 'cranking', 'STARTER_BODY', 'BAT_NEG'), 7.88);
+    expect(r.groundDropV).toBeGreaterThan(MAX_GROUND_DROP_V);
+  });
+});
+
+describe('running (charging)', () => {
+  it('healthy: alternator 14.20 V and battery post 14.18 V, within the charging window', () => {
+    const s = getScenario('healthy');
+    near(readVoltage(s, 'running', 'ALT_BPLUS', 'ALT_GND'), 14.19);
+    const post = readVoltage(s, 'running', 'BAT_POS', 'BAT_NEG');
+    near(post, 14.18);
+    expect(post).toBeGreaterThanOrEqual(CHARGING_MIN_V);
+    expect(post).toBeLessThanOrEqual(CHARGING_MAX_V);
+  });
+  it('loose terminal: battery post only 13.20 V while charging', () => {
+    near(readVoltage(getScenario('looseTerminal'), 'running', 'BAT_POS', 'BAT_NEG'), 13.2);
+  });
+  it('bad alternator: battery post about 12.48 V (no charging)', () => {
+    const post = readVoltage(getScenario('badAlternator'), 'running', 'BAT_POS', 'BAT_NEG');
+    near(post, 12.48);
+    expect(post).toBeLessThan(CHARGING_MIN_V);
+  });
+  it('the starter is not connected while running', () => {
+    expect(solveCircuit(getScenario('healthy'), 'running').starterVoltageV).toBe(0);
+  });
+});
+
+describe('meter behaviour', () => {
+  it('swapped probes give the negative of the reading', () => {
+    const s = getScenario('healthy');
+    const a = readVoltage(s, 'off', 'BAT_POS', 'BAT_NEG');
+    const b = readVoltage(s, 'off', 'BAT_NEG', 'BAT_POS');
+    near(a, -b, 1e-9);
+  });
+  it('both probes on the same point read 0', () => {
+    expect(readVoltage(getScenario('healthy'), 'off', 'BAT_POS', 'BAT_POS')).toBe(0);
+  });
+  it('noise stays within +/- 0.02 V', () => {
+    const s = getScenario('healthy');
+    const lo = readVoltage(s, 'off', 'BAT_POS', 'BAT_NEG', { noise: true, random: () => 0 });
+    const hi = readVoltage(s, 'off', 'BAT_POS', 'BAT_NEG', { noise: true, random: () => 0.999999 });
+    near(lo, 12.58, 1e-6);
+    near(hi, 12.62, 1e-4);
+  });
+  it('noise is off by default, so results are repeatable', () => {
+    const s = getScenario('healthy');
+    expect(readVoltage(s, 'off', 'BAT_POS', 'BAT_NEG')).toBe(readVoltage(s, 'off', 'BAT_POS', 'BAT_NEG'));
+  });
+  it('every node returns a finite number in every key state', () => {
+    for (const k of SCENARIO_KEYS) {
+      for (const st of ['off', 'cranking', 'running'] as const) {
+        const { voltages } = solveCircuit(getScenario(k), st);
+        for (const n of NODES) expect(Number.isFinite(voltages[n])).toBe(true);
+      }
+    }
+  });
+});
+
+describe('validateReading', () => {
+  it('accepts a reading within tolerance', () => {
+    expect(validateReading(12.62, 12.6).withinTolerance).toBe(true);
+  });
+  it('rejects readings that are too high or too low with a message', () => {
+    expect(validateReading(13.0, 12.6).errorMessage).toMatch(/higher/);
+    expect(validateReading(12.0, 12.6).errorMessage).toMatch(/lower/);
+  });
+  it('supports a custom tolerance', () => {
+    expect(validateReading(12.9, 12.6, 0.5).withinTolerance).toBe(true);
+  });
+});
