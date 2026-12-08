@@ -6,6 +6,18 @@ import '@testing-library/dom';
 import { getScenario } from '../lab/engine/circuit';
 import { GuidedWorkshopPanel } from './GuidedWorkshopPanel';
 
+vi.mock('react-speech-recognition', () => ({
+  default: { startListening: vi.fn(), stopListening: vi.fn() },
+  useSpeechRecognition: () => ({
+    transcript: '',
+    listening: false,
+    resetTranscript: vi.fn(),
+    browserSupportsSpeechRecognition: false,
+    browserSupportsContinuousListening: false,
+    isMicrophoneAvailable: false,
+  }),
+}));
+
 const baseProps = {
   scenario: getScenario('healthy'),
   keyState: 'off' as const,

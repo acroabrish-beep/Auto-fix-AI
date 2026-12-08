@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Bot,
@@ -6,10 +6,16 @@ import {
   CircleDot,
   Gauge,
   Loader2,
+  Mic,
+  MicOff,
   Send,
+  Square,
+  Volume2,
+  VolumeX,
   Wrench,
   XCircle,
 } from 'lucide-react';
+import SpeechRecognition, { useSpeechRecognition } from 'react-speech-recognition';
 import type { KeyState, Scenario } from '../lab/engine/circuit';
 import { generateChatReply } from '../services/ai/chat';
 import {
@@ -30,6 +36,12 @@ import {
   type WorkshopPartId,
 } from './workshopData';
 import type { MeterReading } from './workshopEngine';
+import {
+  normalizeTranscript,
+  pickVoice,
+  speakWorkshopText,
+  voiceLangFor,
+} from './workshopVoice';
 
 type GuidedTab = 'tour' | 'checkpoints' | 'tutor';
 
@@ -93,6 +105,50 @@ export function GuidedWorkshopPanel({
   const [tutorAnswer, setTutorAnswer] = useState<string | null>(null);
   const [tutorError, setTutorError] = useState<string | null>(null);
   const [tutorBusy, setTutorBusy] = useState(false);
+  const [autoSpeak, setAutoSpeak] = useState(true);
+  const [speaking, setSpeaking] = useState(false);
+
+  const { transcript, listening, resetTranscript, browserSupportsSpeechRecognition } =
+    useSpeechRecognition();
+  const speechSynthesisSupported =
+    typeof window !== 'undefined' && 'speechSynthesis' in window;
+
+  useEffect(() => {
+    const dictated = normalizeTranscript(transcript);
+    if (dictated) setQuestion(dictated);
+  }, [transcript]);
+
+  const speakText = (text: string): void => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const synth = window.speechSynthesis;
+    speakWorkshopText(text, language, {
+      supported: true,
+      cancel: () => synth.cancel(),
+      speak: ({ text: speechText, lang, rate }) => {
+        const utterance = new SpeechSynthesisUtterance(speechText);
+        utterance.lang = lang;
+        utterance.rate = rate;
+        const voice = pickVoice(synth.getVoices(), language);
+        if (voice) utterance.voice = voice as SpeechSynthesisVoice;
+        utterance.onend = () => setSpeaking(false);
+        utterance.onerror = () => setSpeaking(false);
+        setSpeaking(true);
+        synth.speak(utterance);
+      },
+    });
+  };
+
+  const toggleListening = (): void => {
+    if (listening) {
+      SpeechRecognition.stopListening();
+      return;
+    }
+    resetTranscript();
+    SpeechRecognition.startListening({
+      language: voiceLangFor(language),
+      continuous: false,
+    });
+  };
 
   const group = ANATOMY_GROUPS.find((item) => item.id === activeGroup) ?? ANATOMY_GROUPS[0];
   const selectedPartInfo = getWorkshopPart(selectedPart);
@@ -127,6 +183,7 @@ export function GuidedWorkshopPanel({
       });
       const reply = await generateChatReply(message, systemPrompt);
       setTutorAnswer(reply);
+      if (autoSpeak) speakText(reply);
     } catch (error) {
       setTutorError(error instanceof Error ? error.message : 'The tutor is unavailable right now.');
     } finally {
@@ -305,6 +362,62 @@ export function GuidedWorkshopPanel({
             )}
             className="w-full rounded-lg border border-white/10 bg-[#070d14] px-2 py-1.5 text-[10px] text-slate-200 outline-none focus:border-cyan-400/50"
           />
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={toggleListening}
+              disabled={!browserSupportsSpeechRecognition}
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9px] font-bold ${
+                listening
+                  ? 'border-red-400/50 bg-red-400/15 text-red-200'
+                  : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+              } disabled:opacity-40`}
+            >
+              {listening ? <MicOff className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
+              {listening
+                ? L(language, 'Stop recording', 'ቀረጻ አቁም')
+                : L(language, 'Voice input', 'በድምጽ ይናገሩ')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAutoSpeak((value) => !value)}
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[9px] font-bold ${
+                autoSpeak
+                  ? 'border-cyan-400/40 bg-cyan-400/10 text-cyan-200'
+                  : 'border-white/10 bg-white/5 text-slate-400'
+              }`}
+            >
+              {autoSpeak ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
+              {L(language, 'Auto-speak', 'በራስ-ሰር አንብብ')}
+            </button>
+            {speaking && (
+              <button
+                type="button"
+                onClick={() => window.speechSynthesis.cancel()}
+                className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-400/10 px-2 py-0.5 text-[9px] font-bold text-amber-200"
+              >
+                <Square className="h-3 w-3" /> {L(language, 'Stop voice', 'ድምጽ አቁም')}
+              </button>
+            )}
+          </div>
+          {!browserSupportsSpeechRecognition && (
+            <p className="text-[9px] text-amber-300/80">
+              {L(
+                language,
+                'Voice recording is not supported in this browser. You can still type your question.',
+                'ድምጽ ቀረጻ በዚህ አሳሽ አይደገፍም። ጥያቄዎን በጽሑፍ ማስገባት ይችላሉ።',
+              )}
+            </p>
+          )}
+          {!speechSynthesisSupported && (
+            <p className="text-[9px] text-amber-300/80">
+              {L(
+                language,
+                'Text-to-speech is not supported in this browser.',
+                'የጽሑፍ-ወደ-ድምጽ ንባብ በዚህ አሳሽ አይደገፍም።',
+              )}
+            </p>
+          )}
           <div className="flex flex-wrap gap-1">
             {[
               { en: 'Explain this part', am: 'ይህን ክፍል አብራራ' },
@@ -349,8 +462,30 @@ export function GuidedWorkshopPanel({
             </div>
           )}
           {tutorAnswer ? (
-            <div className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-lg border border-cyan-400/20 bg-cyan-400/5 p-2 text-[10px] leading-relaxed text-slate-200">
-              {tutorAnswer}
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => speakText(tutorAnswer)}
+                  disabled={!speechSynthesisSupported}
+                  className="inline-flex items-center gap-1 rounded-full border border-cyan-400/30 bg-cyan-400/10 px-2 py-0.5 text-[9px] font-bold text-cyan-200 disabled:opacity-40"
+                >
+                  <Volume2 className="h-3 w-3" />
+                  {L(language, 'Speak answer', 'መልሱን አንብብ')}
+                </button>
+                {speaking && (
+                  <button
+                    type="button"
+                    onClick={() => window.speechSynthesis.cancel()}
+                    className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-400/10 px-2 py-0.5 text-[9px] font-bold text-amber-200"
+                  >
+                    <Square className="h-3 w-3" /> {L(language, 'Stop', 'አቁም')}
+                  </button>
+                )}
+              </div>
+              <div className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-lg border border-cyan-400/20 bg-cyan-400/5 p-2 text-[10px] leading-relaxed text-slate-200">
+                {tutorAnswer}
+              </div>
             </div>
           ) : (
             <p className="flex items-center gap-1 text-[9px] text-slate-500">
