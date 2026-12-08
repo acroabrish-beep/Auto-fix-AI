@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+﻿import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -232,7 +232,7 @@ export const LearningModule = () => {
                           <div className="grid sm:grid-cols-2 gap-4">
                              {localizedGuides.map(guide => (
                                <div key={guide.$id} className="bg-white/5 border border-white/10 p-5 rounded-2xl hover:bg-white/10 transition-colors cursor-pointer" onClick={() => navigate(`/repairs/${guide.$id}`)}>
-                                  <div className="text-[10px] font-bold text-brand-teal uppercase mb-2 tracking-tighter">{guide.difficulty} • {t('learning.mins', { count: guide.estimatedMinutes || 30 })}</div>
+                                  <div className="text-[10px] font-bold text-brand-teal uppercase mb-2 tracking-tighter">{guide.difficulty} â€¢ {t('learning.mins', { count: guide.estimatedMinutes || 30 })}</div>
                                   <h4 className="font-bold text-white text-sm mb-3">{guide.title}</h4>
                                   <div className="flex items-center text-xs font-black text-white/40 uppercase group-hover:text-brand-teal transition-colors">
                                      {t('learning.view_procedure')} <ChevronRight className="w-3 h-3 ml-1" />
@@ -291,3 +291,4 @@ export const LearningModule = () => {
     </div>
   );
 };
+

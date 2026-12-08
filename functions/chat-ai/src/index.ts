@@ -1,25 +1,26 @@
 /*
   APPWRITE FUNCTION: chat-ai
-  Secure proxy between the AutoFix AI chat UI and OpenAI.
 
-  The OPENAI_API_KEY must be stored in the Appwrite Function environment
-  variables (Appwrite Console → Functions → chat-ai → Settings → Environment
-  variables). It must never be exposed to the browser.
+  Secure proxy between the AutoFix AI chat UI and the Gemini API.
 
-  Input  (POST JSON): { "message": "My car cranks but won't start" }
-  Output (JSON):      { "reply": "..." }
+  GEMINI_API_KEY (and optionally GEMINI_MODEL) must be stored in the Appwrite
+  Function environment variables. They must never be exposed to the browser.
+
+  Input  (POST JSON): { "message": "...", "systemPrompt": "..." }
+  Output (JSON):      { "reply": "..." } | { "error": "..." }
 */
 
 export default async (context: any) => {
   const { req, res, log, error } = context;
 
-  const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
+  const geminiApiKey = process.env.GEMINI_API_KEY || '';
+  const geminiModel = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
-  if (!OPENAI_API_KEY) {
-    error('Missing OPENAI_API_KEY environment variable.');
+  if (!geminiApiKey) {
+    error('Missing GEMINI_API_KEY environment variable.');
     return res.json(
-      { error: 'Chat AI is not configured yet. Add OPENAI_API_KEY to the function environment.' },
-      500
+      { error: 'Gemini AI is not configured. Set GEMINI_API_KEY for the chat-ai function.' },
+      503
     );
   }
 
@@ -35,52 +36,52 @@ export default async (context: any) => {
   }
 
   const message: string | undefined = payload?.message;
-  if (!message || typeof message !== 'string') {
+  if (!message || typeof message !== 'string' || !message.trim()) {
     return res.json({ error: 'A "message" string is required.' }, 400);
   }
+  const systemPrompt: string | undefined =
+    typeof payload?.systemPrompt === 'string' ? payload.systemPrompt : undefined;
 
   log('Chat message received: ' + message.slice(0, 80));
 
   try {
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${OPENAI_API_KEY}`,
-      },
-      body: JSON.stringify({
-        model: 'gpt-4o-mini',
-        messages: [
-          {
-            role: 'system',
-            content:
-              'You are AutoFix AI, an automotive learning, diagnosis and repair assistant. ' +
-              'Give practical, safety-conscious guidance in clear, concise language. ' +
-              'Always remind the user to consult a qualified mechanic for safety-critical work.',
-          },
-          { role: 'user', content: message },
-        ],
-        temperature: 0.7,
-        max_tokens: 500,
-      }),
-    });
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': geminiApiKey,
+        },
+        body: JSON.stringify({
+          ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
+          contents: [{ role: 'user', parts: [{ text: message.trim() }] }],
+        }),
+      }
+    );
 
     if (!response.ok) {
-      const errorData = await response.json();
-      error('OpenAI API Error: ' + JSON.stringify(errorData));
-      return res.json({ error: 'Failed to communicate with AI provider.' }, 502);
+      const errorText = await response.text().catch(() => '');
+      error(`Gemini API error status=${response.status} body=${errorText}`);
+      return res.json(
+        { error: `Gemini API request failed (${response.status}). Check GEMINI_API_KEY and GEMINI_MODEL.` },
+        502
+      );
     }
 
     const aiData = await response.json();
-    const reply = aiData?.choices?.[0]?.message?.content?.trim();
-
+    const reply = aiData?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
     if (!reply) {
-      return res.json({ error: 'AI provider returned an empty response.' }, 502);
+      error('Gemini returned an empty response.');
+      return res.json({ error: 'Gemini returned an empty response. Check GEMINI_MODEL.' }, 502);
     }
 
     return res.json({ reply });
   } catch (err: any) {
-    error('Internal Function Error: ' + err.message);
-    return res.json({ error: 'An internal error occurred.' }, 500);
+    error('Gemini call error: ' + (err?.message || err));
+    return res.json(
+      { error: 'Gemini API is unreachable. Check the network and Gemini API configuration.' },
+      502
+    );
   }
 };

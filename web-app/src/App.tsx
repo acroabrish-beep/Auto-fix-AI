@@ -1,4 +1,4 @@
-﻿import React from 'react';
+import React from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Navbar } from './components/layout/Navbar';
@@ -40,6 +40,8 @@ import { StudentDashboard } from './pages/student/StudentDashboard';
 import { GarageDashboard } from './pages/garage-admin/GarageDashboard';
 import { MechanicDashboard } from './pages/mechanic/MechanicDashboard';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
+
+const WorkshopPage = React.lazy(() => import('./workshop/WorkshopPage'));
 
 const LandingPage = () => {
   const { t } = useTranslation();
@@ -139,7 +141,32 @@ function App() {
         />
 
         <Route
+          path="/workshop"
+          element={
+            <ProtectedRoute>
+              <React.Suspense
+                fallback={
+                  <div className="flex min-h-screen items-center justify-center bg-[#070d14] text-sm text-slate-300">
+                    Loading 3D workshop…
+                  </div>
+                }
+              >
+                <WorkshopPage />
+              </React.Suspense>
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
           path="/lab/:moduleId"
+          element={
+            <ProtectedRoute>
+              <VirtualLab />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/lab/legacy/:moduleId"
           element={
             <ProtectedRoute>
               <VirtualLab />
@@ -298,4 +325,5 @@ function App() {
 }
 
 export default App;
+
 

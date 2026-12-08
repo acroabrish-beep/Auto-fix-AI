@@ -8,7 +8,8 @@
   Never expose API keys, JWTs, or user data to the frontend.
   
   Input  (POST JSON): { "message": "My car cranks but won't start" }
-  Output (JSON):      { "reply": "..." } | { "error": "..." } | { "fallback": "..." }
+  Output (JSON):      { "reply": "..." } | { "error": "..." }
+  AI replies come exclusively from the configured Gemini API model.
 */
 
 import { createHash } from 'node:crypto';
@@ -267,11 +268,11 @@ export default async (context) => {
   // 5. AI provider call
   if (!geminiApiKey) {
     error('GEMINI_API_KEY is not configured for chat-ai.');
-    return res.json({ error: 'AI assistant is not configured. Please contact the administrator.' }, 503);
+    return res.json(
+      { error: 'Gemini AI is not configured. Set GEMINI_API_KEY for the chat-ai function.' },
+      503
+    );
   }
-
-  let reply = null;
-  let fallbackUsed = false;
 
   try {
     const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent`, {
@@ -289,36 +290,36 @@ export default async (context) => {
 
     if (!response.ok) {
       const errorText = await response.text().catch(() => '');
-      log(`Gemini API error status=${response.status} body=${errorText}`);
-      fallbackUsed = true;
-    } else {
-      const aiData = await response.json();
-      const content = aiData?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (content && typeof content === 'string' && content.trim()) {
-        reply = content.trim();
-      } else {
-        fallbackUsed = true;
-      }
+      error(`Gemini API error status=${response.status} body=${errorText}`);
+      return res.json(
+        {
+          error: `Gemini API request failed (${response.status}). Check GEMINI_API_KEY and GEMINI_MODEL.`,
+        },
+        502
+      );
     }
-  } catch (err) {
-    // Network / provider error
-    log(`Gemini call error message=${err.message}`);
-    fallbackUsed = true;
-  }
 
-  // 6. Respond
-  if (reply) {
+    const aiData = await response.json();
+    const content = aiData?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!content || typeof content !== 'string' || !content.trim()) {
+      error('Gemini returned an empty response.');
+      return res.json(
+        { error: 'Gemini returned an empty response. Check the configured GEMINI_MODEL.' },
+        502
+      );
+    }
+
     // Log success metadata only
     const duration = Date.now() - startTime;
     log(`Chat OK user=${userId} len=${trimmed.length} dur=${duration}ms`);
-    return res.json({ reply });
+    return res.json({ reply: content.trim() });
+  } catch (err) {
+    error(`Gemini call error: ${err.message || err}`);
+    return res.json(
+      { error: 'Gemini API is unreachable. Check the network and Gemini API configuration.' },
+      502
+    );
   }
-
-  // Fallback â€” clearly distinguishable from genuine AI replies
-  const fallbackText = `Chat AI is temporarily unavailable. Please try again shortly.`;
-  const duration = Date.now() - startTime;
-  log(`Chat fallback user=${userId} dur=${duration}ms`);
-  return res.json({ fallback: fallbackText });
 };
 
 

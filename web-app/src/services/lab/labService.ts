@@ -9,6 +9,12 @@ import {
 } from '../../lib/appwrite';
 import type { LabAttempt, LabAttemptInput } from '../../types';
 
+// Minimal Appwrite user type used locally (has $id for user identification).
+type AppwriteUser = {
+  $id: string;
+  // Include other properties as needed; keep minimal for local compilation.
+};
+
 const OFFLINE_KEY = 'autofix_ai_lab_attempts_v1';
 
 function readOfflineAttempts(): LabAttemptInput[] {
@@ -61,6 +67,8 @@ export const labService = {
   async saveLabAttempt(attempt: LabAttemptInput): Promise<{
     saved: boolean;
     offline: boolean;
+    /** True only when the attempt was written to the Appwrite server. */
+    savedRemotely: boolean;
     row?: LabAttempt;
   }> {
     if (!attempt.userId || !attempt.moduleId || !attempt.exerciseId) {
@@ -68,14 +76,14 @@ export const labService = {
     }
 
     // Verify the actual Appwrite session before writing online.
-    let currentUser;
+    let currentUser: AppwriteUser;
 
     try {
       currentUser = await account.get();
     } catch (error) {
       console.warn('Appwrite session unavailable; saving attempt locally.', error);
       saveOfflineAttempt(attempt);
-      return { saved: true, offline: true };
+      return { saved: true, offline: true, savedRemotely: false };
     }
 
     // Never allow the supplied user ID to differ from the authenticated account.
@@ -95,11 +103,11 @@ export const labService = {
         ],
       });
 
-      return { saved: true, offline: false, row };
+      return { saved: true, offline: false, savedRemotely: true, row };
     } catch (error) {
       console.warn('Appwrite lab save failed; keeping this attempt locally.', error);
       saveOfflineAttempt(attempt);
-      return { saved: true, offline: true };
+      return { saved: true, offline: true, savedRemotely: false };
     }
   },
 
@@ -117,7 +125,7 @@ export const labService = {
       return buildProgress([], true);
     }
 
-    let currentUser;
+    let currentUser: AppwriteUser;
 
     try {
       currentUser = await account.get();

@@ -21,6 +21,7 @@ import {
   LayoutDashboard,
   BookOpen,
   Activity,
+  Box,
   Car,
   Settings as SettingsIcon,
   User as UserIcon,
@@ -293,12 +294,13 @@ export const Dashboard = () => {
 
         <nav className="flex-1 px-4 py-4 space-y-1">
           {[
-            { icon: LayoutDashboard, key: 'common.dashboard', active: true, href: '/dashboard' },
-            { icon: BookOpen, key: 'nav.academy', active: false, href: '/learning' },
-            { icon: Activity, key: 'nav.diagnostics', active: false, href: '/diagnostics' },
-            { icon: Car, key: 'nav.my_garage', active: false, href: '/vehicles' },
-            { icon: Wrench, key: 'nav.repairs', active: false, href: '/repairs' },
-            { icon: SettingsIcon, key: 'nav.settings', active: false, href: '/settings' },
+            { icon: LayoutDashboard, key: 'common.dashboard', fallback: 'Dashboard', active: true, href: '/dashboard' },
+            { icon: BookOpen, key: 'nav.academy', fallback: 'Academy', active: false, href: '/learning' },
+            { icon: Box, key: 'nav.workshop', fallback: '3D Workshop', active: false, href: '/workshop' },
+            { icon: Activity, key: 'nav.diagnostics', fallback: 'Diagnostics', active: false, href: '/diagnostics' },
+            { icon: Car, key: 'nav.my_garage', fallback: 'My garage', active: false, href: '/vehicles' },
+            { icon: Wrench, key: 'nav.repairs', fallback: 'Repairs', active: false, href: '/repairs' },
+            { icon: SettingsIcon, key: 'nav.settings', fallback: 'Settings', active: false, href: '/settings' },
           ].map((item) => (
             <button
               key={item.key}
@@ -308,7 +310,7 @@ export const Dashboard = () => {
               }`}
             >
               <item.icon className="h-5 w-5" />
-              <span className="font-medium text-sm">{t(item.key)}</span>
+              <span className="font-medium text-sm">{t(item.key, { defaultValue: item.fallback })}</span>
             </button>
           ))}
         </nav>
@@ -380,6 +382,9 @@ export const Dashboard = () => {
                   </Button>
                   <Button size="sm" variant="outline" className="gap-2 bg-white" onClick={() => navigate('/repairs')}>
                      <Wrench className="w-4 h-4" /> {t('dashboard.library')}
+                  </Button>
+                  <Button size="sm" variant="outline" className="gap-2 bg-white" onClick={() => navigate('/workshop')}>
+                     <Box className="w-4 h-4" /> 3D Workshop
                   </Button>
                   <Button size="sm" variant="outline" className="gap-2 bg-white" onClick={() => navigate('/vehicles')}>
                      <Car className="w-4 h-4" /> {t('dashboard.garage')}
@@ -716,6 +721,20 @@ export const Dashboard = () => {
                               <div className="h-full bg-brand-teal transition-all duration-500" style={{ width: `${totalModules > 0 ? Math.round(Object.values(userProgress).reduce((total, progress) => total + progress, 0) / totalModules) : 0}%` }} />
                            </div>
                         </div>
+                        <div className="mb-4 text-xs text-white/70">
+                           <span className="font-medium text-white">{Object.keys(userProgress).length}</span> {t('dashboard.modules_started', { defaultValue: 'of {{total}}', total: totalModules })} modules started
+                        </div>
+                        <div className="mb-4 text-xs text-white/70">
+                           <span className="font-medium text-white">{Object.values(userProgress).filter(p => p === 100).length}</span> {t('dashboard.modules_completed', { defaultValue: 'completed' })}
+                        </div>
+                         <div className="mb-4 text-xs text-white/70">
+                            {Object.values(userProgress).length > 0 && (
+                              <>
+                                <span className="font-medium text-white">{Math.round(Math.max(...Object.values(userProgress)))}%</span>
+                                {t('dashboard.best_score', { defaultValue: 'best score' })}
+                              </>
+                            )}
+                         </div>
                         <p className="text-sm text-white/70 leading-relaxed mb-8">
                            {t('dashboard.academy_cta')}
                         </p>

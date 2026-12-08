@@ -1,16 +1,16 @@
 ﻿import { client, account } from '../../lib/appwrite';
 import { Functions } from 'appwrite';
-import i18n from '../../lib/i18n';
 
 const functions = new Functions(client);
 
 const CHAT_FUNCTION_ID = (import.meta.env.VITE_APPWRITE_CHAT_FUNCTION_ID as string | undefined)?.trim() || '';
 
 /**
- * Friendly fallback reply shown when the AI provider is unavailable.
+ * The chat service is powered exclusively by the real Gemini API through the
+ * chat-ai Appwrite function. It never fabricates a demo answer: failures are
+ * surfaced as errors so the UI can ask the user/admin to check the Gemini
+ * configuration.
  */
-const fallbackReply = (message: string) =>
-  i18n.t('dashboard.chat_fallback');
 
 export function parseChatResponse(responseBody?: string | null): string | null {
   if (!responseBody) return null;
@@ -54,24 +54,23 @@ export function parseChatResponse(responseBody?: string | null): string | null {
     }
   }
 
-  if (data?.fallback && typeof data?.fallback === 'string') {
-    return data.fallback;
-  }
-
+  // A "fallback" field is a legacy canned reply, never a genuine AI answer.
   return null;
 }
 
 export async function generateChatReply(message: string, systemPrompt?: string): Promise<string> {
   const trimmed = message.trim();
   if (!trimmed) {
-    return fallbackReply('');
+    throw new Error('Please enter a question for the AI tutor.');
   }
   if (trimmed.length > 2000) {
-    return fallbackReply(trimmed.slice(0, 120));
+    throw new Error('The question is too long. Keep it under 2,000 characters.');
   }
 
   if (!CHAT_FUNCTION_ID) {
-    throw new Error('The chat service is not configured. Please contact your administrator.');
+    throw new Error(
+      'The Gemini AI chat service is not configured (missing chat function ID). Please contact your administrator.'
+    );
   }
 
   // Mint a fresh JWT so the chat-ai function can authenticate the caller
@@ -127,7 +126,12 @@ export async function generateChatReply(message: string, systemPrompt?: string):
     console.error('[chat-ai] execution failed', { status: statusCode, body: execution.responseBody });
     if (statusCode === 401) throw new Error('You are not allowed to use the chat. Please sign in.');
     if (statusCode === 404) throw new Error('The chat service is not available right now.');
-    if (statusCode >= 500) throw new Error('Something went wrong on our side. Please try again later.');
+    if (statusCode >= 500) {
+      throw new Error(
+        serverMessage ||
+          'The Gemini AI service is unavailable. Check the Gemini API configuration with your administrator.'
+      );
+    }
     throw new Error(serverMessage || 'Something went wrong. Please try again.');
   }
 
@@ -139,5 +143,7 @@ export async function generateChatReply(message: string, systemPrompt?: string):
   }
 
   console.warn('[chat-ai] Unexpected response:', execution.status, execution.responseStatusCode);
-  return fallbackReply(trimmed);
+  throw new Error(
+    'The Gemini AI service returned an unexpected response. Please try again or check the Gemini API configuration.'
+  );
 }

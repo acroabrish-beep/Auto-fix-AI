@@ -87,7 +87,7 @@ export default async function handler(context) {
   let validatedGrade = grade;
   if (grade !== undefined && grade !== '') {
     // Simple grade validation - accept formats like '85/100', 'A', 'B+', etc.
-    const gradePattern = /^([A-F][+-]?|[0-9]+(\.[0-9]+)?)\/100?$/i;
+    const gradePattern = /^([A-F][+-]?)(?:\/100)?$|^([0-9]+(?:\.[0-9]+)?)(?:\/100)?$/i;([A-F][+-]?|[0-9]+(\.[0-9]+)?)\/100?$/i;
     if (!gradePattern.test(grade)) {
       return res.status(400).json({ error: 'Invalid grade format. Use formats like: 85/100, A, B+' });
     }

@@ -19,8 +19,8 @@ const near = (actual: number, expected: number, tol = TOL) =>
   expect(Math.abs(actual - expected)).toBeLessThanOrEqual(tol);
 
 describe('scenarios', () => {
-  it('lists all five scenarios and returns a copy', () => {
-    expect(SCENARIO_KEYS).toHaveLength(5);
+  it('lists all eleven scenarios and returns a copy', () => {
+    expect(SCENARIO_KEYS).toHaveLength(11);
     const a = getScenario('healthy');
     a.emf = 99;
     expect(getScenario('healthy').emf).toBe(12.6);
@@ -46,40 +46,45 @@ describe('key off (resting): faults in the cables are invisible', () => {
 });
 
 describe('cranking', () => {
-  it('healthy: 206.6 A, post 10.95 V, cable drop 0.41 V, ground drop 0.21 V, starter 10.33 V', () => {
+  it('healthy: 203.2 A, post 10.97 V, cable drop 0.41 V, ground drop 0.20 V, starter 10.16 V', () => {
+    // I = 12.6 / (0.008 + 0.001 + 0.002 + 0.05 + 0.001) = 203.226 A
     const r = solveCircuit(getScenario('healthy'), 'cranking');
-    near(r.currentA, 206.6, 0.2);
-    near(r.voltages.BAT_POS, 10.95);
+    near(r.currentA, 203.2, 0.2);
+    near(r.voltages.BAT_POS, 10.97);
     near(r.cableDropV, 0.41);
-    near(r.groundDropV, 0.21);
-    near(r.starterVoltageV, 10.33);
+    near(r.groundDropV, 0.20);
+    near(r.starterVoltageV, 10.16);
     expect(r.voltages.BAT_POS).toBeGreaterThan(MIN_CRANKING_VOLTAGE_V);
     expect(r.cableDropV).toBeLessThan(MAX_CABLE_DROP_V);
     expect(r.groundDropV).toBeLessThan(MAX_GROUND_DROP_V);
   });
-  it('weak battery: 167.1 A, post 8.86 V (fails the 9.6 V test)', () => {
+  it('weak battery: 164.9 A, post 8.90 V (fails the 9.6 V test)', () => {
+    // I = 12.2 / (0.02 + 0.001 + 0.002 + 0.05 + 0.001) = 164.865 A
     const r = solveCircuit(getScenario('weakBattery'), 'cranking');
-    near(r.currentA, 167.1, 0.2);
-    near(r.voltages.BAT_POS, 8.86);
+    near(r.currentA, 164.9, 0.2);
+    near(r.voltages.BAT_POS, 8.90);
     expect(r.voltages.BAT_POS).toBeLessThan(MIN_CRANKING_VOLTAGE_V);
   });
-  it('loose terminal: battery post looks fine (11.97 V) but the cable drops 7.92 V', () => {
+  it('loose terminal: battery post looks fine (11.97 V) but the cable drops 7.88 V', () => {
+    // I = 12.6 / (0.008 + 0.001 + 0.1 + 0.05 + 0.001) = 78.75 A
     const r = solveCircuit(getScenario('looseTerminal'), 'cranking');
-    near(r.currentA, 79.2, 0.2);
+    near(r.currentA, 78.75, 0.2);
     near(r.voltages.BAT_POS, 11.97);
-    near(r.cableDropV, 7.92);
-    near(r.starterVoltageV, 3.96);
+    near(r.cableDropV, 7.88);
+    near(r.starterVoltageV, 3.94);
     expect(r.cableDropV).toBeGreaterThan(MAX_CABLE_DROP_V);
   });
-  it('voltage drop across the cable equals BAT_POS minus STARTER_POS', () => {
+  it('BAT_POS to STARTER_POS includes the fuse drop plus the cable drop', () => {
+    // 78.75 A x (0.001 ohm fuse + 0.1 ohm cable) = 7.954 V
     const s = getScenario('looseTerminal');
-    near(readVoltage(s, 'cranking', 'BAT_POS', 'STARTER_POS'), 7.92);
+    near(readVoltage(s, 'cranking', 'BAT_POS', 'STARTER_POS'), 7.95);
   });
-  it('bad ground: 78.75 A, ground drop 7.88 V', () => {
+  it('bad ground: 78.26 A, ground drop 7.83 V', () => {
+    // I = 12.6 / (0.008 + 0.001 + 0.002 + 0.05 + 0.1) = 78.261 A
     const r = solveCircuit(getScenario('badGround'), 'cranking');
-    near(r.currentA, 78.75, 0.2);
-    near(r.groundDropV, 7.88);
-    near(readVoltage(getScenario('badGround'), 'cranking', 'STARTER_BODY', 'BAT_NEG'), 7.88);
+    near(r.currentA, 78.26, 0.2);
+    near(r.groundDropV, 7.83);
+    near(readVoltage(getScenario('badGround'), 'cranking', 'STARTER_BODY', 'BAT_NEG'), 7.83);
     expect(r.groundDropV).toBeGreaterThan(MAX_GROUND_DROP_V);
   });
 });

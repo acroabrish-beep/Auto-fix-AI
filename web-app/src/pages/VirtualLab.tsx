@@ -13,6 +13,8 @@
 
 import { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useLearning } from '../hooks/useLearning';
+import { localizeLearningModule } from '../lib/localizeContent';
 import { useTranslation } from 'react-i18next';
 import {
   Activity,
@@ -105,6 +107,8 @@ export const VirtualLab = () => {
   const { moduleId = '' } = useParams<{ moduleId: string }>();
   const navigate = useNavigate();
   const { t } = useTranslation();
+  const { currentModule, loading: moduleLoading, error: moduleError } = useLearning(moduleId);
+  const localizedModule = currentModule ? localizeLearningModule(currentModule, t) : null;
 
   // --- Simulation state ---
   const [simulation, setSimulation] = useState<SimulationState>({
@@ -119,27 +123,34 @@ export const VirtualLab = () => {
   const [diagnosisResult, setDiagnosisResult] = useState<DiagnosticResponse | null>(null);
   const [diagnosisLoading, setDiagnosisLoading] = useState(false);
   const [diagnosisError, setDiagnosisError] = useState<string | null>(null);
-  const moduleTitle = moduleId
-    .split('-')
-    .filter(Boolean)
-    .map((word) => word[0].toUpperCase() + word.slice(1))
-    .join(' ');
+  const moduleTitle = localizedModule?.title || '';
 
   // Determine current scenario from moduleId or use 'normal'
   const [scenario, setScenario] = useState<'normal' | 'weakBattery' | 'overheating' | 'chargingFault' | 'sensorFault'>(
     'normal'
   );
 
-  // Simple scenario detection from moduleId
+  // Select an educational scenario using the loaded module's real content.
   useEffect(() => {
-    if (moduleId) {
-      const lower = moduleId.toLowerCase();
-      if (lower.includes('weak-battery') || lower.includes('battery-flat')) setScenario('weakBattery');
-      else if (lower.includes('overheating') || lower.includes('temp-high')) setScenario('overheating');
-      else if (lower.includes('charge-fault') || lower.includes('alt-gen')) setScenario('chargingFault');
-      else if (lower.includes('sensor') || lower.includes('fault')) setScenario('sensorFault');
+    const descriptor = [
+      moduleTitle,
+      currentModule?.category ?? '',
+      currentModule?.description ?? '',
+      moduleId,
+    ].join(' ').toLowerCase();
+
+    if (/(weak.?battery|battery.?flat|battery|electrical|starter)/.test(descriptor)) {
+      setScenario('weakBattery');
+    } else if (/(overheat|coolant|temperature)/.test(descriptor)) {
+      setScenario('overheating');
+    } else if (/(charging|alternator|charge.?fault)/.test(descriptor)) {
+      setScenario('chargingFault');
+    } else if (/(sensor|obd|diagnostic|check.?engine)/.test(descriptor)) {
+      setScenario('sensorFault');
+    } else {
+      setScenario('normal');
     }
-  }, [moduleId]);
+  }, [moduleId, moduleTitle, currentModule?.category, currentModule?.description]);
 
   // Initialize simulation values based on scenario
   useEffect(() => {
@@ -333,7 +344,7 @@ export const VirtualLab = () => {
             <div className="min-w-0">
               <p className="truncate text-sm font-bold text-white">{t('lab.header')}</p>
               <p className="truncate text-xs text-slate-400">
-                {moduleTitle || t('lab.module_fallback')}
+                {moduleLoading ? t('lab.module_fallback') : moduleTitle || t('lab.module_fallback')}
               </p>
             </div>
           </div>
@@ -625,7 +636,7 @@ export const VirtualLab = () => {
         </aside>
       </div>
           <AutomotiveTutorPanel
-            courseTitle={moduleTitle || t('lab.module_fallback')}
+            courseTitle={moduleLoading ? t('lab.module_fallback') : moduleTitle || t('lab.module_fallback')}
             scenario={scenario}
             readings={{
               rpm: simulation.rpm,
