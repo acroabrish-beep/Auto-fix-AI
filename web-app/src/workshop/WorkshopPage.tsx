@@ -92,6 +92,15 @@ const WorkshopScene = React.lazy(() => import('./WorkshopScene'));
 
 const SIMULATED_NOTICE = 'SIMULATED DATA — NOT REAL OBD-II READINGS';
 
+/** Engine parts that can be removed/installed in the 3D bay for inspection. */
+const SERVICEABLE_ENGINE_PARTS = new Set<WorkshopPartId>([
+  'valveCover',
+  'sparkPlug',
+  'pistons',
+  'crankshaft',
+  'valves',
+]);
+
 type WorkshopMode = 'explore' | 'guided' | 'inspect' | 'oil' | 'diagnostics' | 'multimeter';
 
 const MODES: Array<{ id: WorkshopMode; label: string; icon: React.ReactNode }> = [
@@ -260,6 +269,9 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
   const [openDoors, setOpenDoors] = useState(false);
   const [openTrunk, setOpenTrunk] = useState(false);
   const [xray, setXray] = useState(false);
+  const [removedEngineParts, setRemovedEngineParts] = useState<Set<WorkshopPartId>>(
+    () => new Set(),
+  );
 
   const [scenarioKey, setScenarioKey] = useState<ScenarioKey>('healthy');
   const [keyState, setKeyState] = useState<KeyState>('off');
@@ -375,6 +387,15 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
       inspectionState.startedAt,
     );
   }, [inspectionState, saveAttempt]);
+
+  const toggleEnginePart = useCallback((partId: WorkshopPartId): void => {
+    setRemovedEngineParts((prev) => {
+      const next = new Set(prev);
+      if (next.has(partId)) next.delete(partId);
+      else next.add(partId);
+      return next;
+    });
+  }, []);
 
   const changeMode = useCallback((next: WorkshopMode): void => {
     setMode(next);
@@ -655,6 +676,8 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
             xray={xray}
             cameraView={cameraView}
             warningOn={warningOn}
+            engineRunning={keyState === 'running'}
+            removedParts={removedEngineParts}
             onSelectPart={(part) => handleSelectPart(part, 'scene')}
           />
         </Suspense>
@@ -763,6 +786,9 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
             {selectedPartInfo.explanation}
           </p>
           <div className="flex flex-wrap gap-1">
+            {removedEngineParts.has(selectedPartInfo.id) && (
+              <Pill tone="amber">Removed from bay</Pill>
+            )}
             {selectedPartInfo.informationOnly && (
               <Pill tone="amber">
                 <Info className="h-2.5 w-2.5" /> Information only
@@ -779,6 +805,18 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
               className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-cyan-400/30 bg-cyan-400/10 px-3 py-2 text-[11px] font-bold text-cyan-200 hover:bg-cyan-400/15"
             >
               <Zap className="h-3.5 w-3.5" /> Use with multimeter
+            </button>
+          )}
+          {SERVICEABLE_ENGINE_PARTS.has(selectedPartInfo.id) && (
+            <button
+              type="button"
+              onClick={() => toggleEnginePart(selectedPartInfo.id)}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-[11px] font-bold text-amber-200 hover:bg-amber-400/15"
+            >
+              <Wrench className="h-3.5 w-3.5" />
+              {removedEngineParts.has(selectedPartInfo.id)
+                ? 'Install part in bay'
+                : 'Remove part from bay'}
             </button>
           )}
           {selectedPartInfo.informationOnly && (

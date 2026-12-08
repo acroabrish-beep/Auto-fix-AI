@@ -23,6 +23,9 @@ export type WorkshopSystemId =
 export type WorkshopPartId =
   | 'engineBlock'
   | 'valveCover'
+  | 'pistons'
+  | 'crankshaft'
+  | 'valves'
   | 'sparkPlug'
   | 'transmission'
   | 'battery'
@@ -157,6 +160,33 @@ export const WORKSHOP_PARTS: readonly WorkshopPart[] = [
     function: 'Ignites the air/fuel mixture in a petrol engine.',
     explanation:
       'Spark plugs are ignition components. This prototype marks them for identification only; ignition timing and secondary voltage are not modelled.',
+    informationOnly: true,
+  },
+  {
+    id: 'pistons',
+    label: 'Pistons (4)',
+    system: 'engine',
+    function: 'Convert combustion pressure into linear motion inside the cylinders.',
+    explanation:
+      'Remove the valve cover to see the pistons. Their vertical travel follows the documented four-stroke kinematics; the animation is an educational approximation, not live engine data.',
+    informationOnly: true,
+  },
+  {
+    id: 'crankshaft',
+    label: 'Crankshaft & pulley',
+    system: 'engine',
+    function: 'Converts the pistons’ linear motion into rotation.',
+    explanation:
+      'The crankshaft and front pulley rotate while the engine runs. It is driven by the same animation state as the pistons and valves.',
+    informationOnly: true,
+  },
+  {
+    id: 'valves',
+    label: 'Intake & exhaust valves',
+    system: 'engine',
+    function: 'Open and close the intake and exhaust ports for each stroke.',
+    explanation:
+      'Valve lift follows the documented 720-degree cycle: intake opens during the intake stroke, exhaust during the exhaust stroke. Remove the valve cover to observe them.',
     informationOnly: true,
   },
   {

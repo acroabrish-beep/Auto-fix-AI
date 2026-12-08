@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import type { CameraView, WorkshopPartId } from './workshopData';
+import { pistonTravel, valveLift } from './engineKinematics';
 
 export interface WorkshopSceneProps {
   selectedPart: WorkshopPartId | null;
@@ -13,6 +14,10 @@ export interface WorkshopSceneProps {
   xray: boolean;
   cameraView: CameraView;
   warningOn: boolean;
+  /** Drives the four-stroke piston/valve/crankshaft animation. */
+  engineRunning: boolean;
+  /** Engine parts that have been removed/installed in the bay. */
+  removedParts?: Set<WorkshopPartId>;
   onSelectPart: (part: WorkshopPartId) => void;
 }
 
@@ -36,6 +41,10 @@ interface SceneHandles {
   warningMaterial: THREE.MeshStandardMaterial | null;
   animationId: number;
   xray: boolean;
+  engineRunning: boolean;
+  pistons: THREE.Mesh[];
+  valves: THREE.Mesh[];
+  crankshaft: THREE.Object3D;
 }
 
 const VIEW_PRESETS: Record<
@@ -79,6 +88,8 @@ export default function WorkshopScene({
   xray,
   cameraView,
   warningOn,
+  engineRunning,
+  removedParts,
   onSelectPart,
 }: WorkshopSceneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -414,6 +425,47 @@ export default function WorkshopScene({
       plug.position.set(0.95, 0.98, z);
       car.add(plug);
     }
+
+    // ------------------------------------------- Animated engine internals
+    const pistonZs = [-0.3, -0.1, 0.1, 0.3];
+    const pistonMeshes: THREE.Mesh[] = [];
+    const pistonMaterial = makeMaterial(0xd1d5db, 0.82, 0.24);
+    for (const z of pistonZs) {
+      const piston = cylinder(0.085, 0.085, 0.07, pistonMaterial.clone(), 'pistons', 18);
+      piston.position.set(0.95, 0.9, z);
+      car.add(piston);
+      pistonMeshes.push(piston);
+    }
+
+    const valveMeshes: THREE.Mesh[] = [];
+    const valveMaterial = makeMaterial(0x94a3b8, 0.85, 0.28);
+    for (const z of pistonZs) {
+      for (const dz of [-0.055, 0.055]) {
+        const valve = cylinder(0.014, 0.014, 0.085, valveMaterial.clone(), 'valves', 10);
+        valve.position.set(0.95, 0.945, z + dz);
+        car.add(valve);
+        valveMeshes.push(valve);
+      }
+    }
+
+    const crankGroup = new THREE.Group();
+    crankGroup.position.set(1.33, 0.6, 0);
+    const crankPulley = cylinder(
+      0.085,
+      0.085,
+      0.035,
+      makeMaterial(0x475569, 0.85, 0.25),
+      'crankshaft',
+      20,
+    );
+    crankPulley.rotation.z = Math.PI / 2;
+    crankGroup.add(crankPulley);
+    for (const z of pistonZs) {
+      const throwArm = box(0.025, 0.11, 0.045, makeMaterial(0x64748b, 0.8, 0.3), 'crankshaft');
+      throwArm.position.set(0.012, 0.045, z * 0.55);
+      crankGroup.add(throwArm);
+    }
+    car.add(crankGroup);
 
     const fillerCap = cylinder(0.07, 0.07, 0.045, makeMaterial(0xfacc15, 0.4, 0.4), 'oilFillerCap', 16);
     fillerCap.position.set(0.78, 1.0, 0.28);
@@ -807,9 +859,14 @@ export default function WorkshopScene({
       warningMaterial,
       animationId: 0,
       xray: false,
+      engineRunning: false,
+      pistons: pistonMeshes,
+      valves: valveMeshes,
+      crankshaft: crankGroup,
     };
     sceneRef.current = handles;
 
+    let crankAngle = 0;
     const animate = (): void => {
       handles.animationId = requestAnimationFrame(animate);
 
@@ -829,6 +886,20 @@ export default function WorkshopScene({
         handles.trunkTarget,
         0.14,
       );
+
+      if (handles.engineRunning) {
+        crankAngle += 0.09;
+        const crankDeg = (crankAngle * 180) / Math.PI;
+        handles.pistons.forEach((piston, index) => {
+          piston.position.y = 0.9 - pistonTravel(crankDeg, index) * 0.05;
+        });
+        handles.valves.forEach((valve, index) => {
+          const cylinderIndex = Math.floor(index / 2);
+          const kind = index % 2 === 0 ? 'intake' : 'exhaust';
+          valve.position.y = 0.945 - valveLift(crankDeg, cylinderIndex, kind) * 0.02;
+        });
+        handles.crankshaft.rotation.x = crankAngle;
+      }
 
       const pulse = 1 + Math.sin(performance.now() * 0.005) * 0.16;
       if (redMarker.visible) redMarker.scale.setScalar(pulse);
@@ -938,6 +1009,19 @@ export default function WorkshopScene({
       material.needsUpdate = true;
     }
   }, [xray]);
+
+  useEffect(() => {
+    if (sceneRef.current) sceneRef.current.engineRunning = engineRunning;
+  }, [engineRunning]);
+
+  useEffect(() => {
+    const handles = sceneRef.current;
+    if (!handles) return;
+    for (const [partId, meshes] of handles.partMeshes) {
+      const hidden = removedParts?.has(partId) ?? false;
+      for (const mesh of meshes) mesh.visible = !hidden;
+    }
+  }, [removedParts]);
 
   useEffect(() => {
     const handles = sceneRef.current;
