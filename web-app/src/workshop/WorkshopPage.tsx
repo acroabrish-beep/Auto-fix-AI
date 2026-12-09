@@ -36,6 +36,7 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { LabEngine } from '../pages/LabEngine';
 import { labService } from '../services/lab/labService';
+import { DzireSimulatorPanel } from './DzireSimulatorPanel';
 import {
   getScenario,
   type KeyState,
@@ -101,7 +102,7 @@ const SERVICEABLE_ENGINE_PARTS = new Set<WorkshopPartId>([
   'valves',
 ]);
 
-type WorkshopMode = 'explore' | 'guided' | 'inspect' | 'oil' | 'diagnostics' | 'multimeter';
+type WorkshopMode = 'explore' | 'guided' | 'inspect' | 'oil' | 'diagnostics' | 'multimeter' | 'dzire';
 
 const MODES: Array<{ id: WorkshopMode; label: string; icon: React.ReactNode }> = [
   { id: 'explore', label: 'Explore', icon: <Eye className="h-4 w-4" /> },
@@ -110,6 +111,7 @@ const MODES: Array<{ id: WorkshopMode; label: string; icon: React.ReactNode }> =
   { id: 'oil', label: 'Oil change', icon: <Droplets className="h-4 w-4" /> },
   { id: 'diagnostics', label: 'Diagnostics', icon: <Gauge className="h-4 w-4" /> },
   { id: 'multimeter', label: 'Multimeter', icon: <Zap className="h-4 w-4" /> },
+  { id: 'dzire', label: 'Dzire Lab', icon: <ScanLine className="h-4 w-4" /> },
 ];
 
 const TOOL_ICON: Record<WorkshopToolId, React.ReactNode> = {
@@ -1498,6 +1500,7 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
     if (mode === 'inspect') return renderInspectPanel();
     if (mode === 'diagnostics') return renderDiagnosticsPanel();
     if (mode === 'multimeter') return renderMultimeterPanel();
+    if (mode === 'dzire') return <DzireSimulatorPanel />;
     return renderExplorePanel();
   };
 
