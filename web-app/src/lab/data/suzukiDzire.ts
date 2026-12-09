@@ -135,6 +135,17 @@ export const SUZUKI_DZIRE_SPECS = {
     { pin: 16, label: 'Battery Positive (B+)', spec: '12.4V–12.8V (Key OFF)' },
   ],
 
+  ecmPinoutTable: [
+    { pin: 'C1-12', circuit: 'Main Relay Power Supply (+B)', keyOnV: '12.4 – 12.8 V', idleV: '13.8 – 14.4 V' },
+    { pin: 'C1-24', circuit: 'CKP Sensor Signal (+)', keyOnV: '0.0 V or 5.0 V', idleV: '1.5 – 2.5 V AC / Pulse' },
+    { pin: 'C1-25', circuit: 'CMP Sensor Signal', keyOnV: '0.0 V or 5.0 V', idleV: '0.5 – 4.5 V Pulse' },
+    { pin: 'C1-33', circuit: 'ECT Sensor Signal', keyOnV: '3.2 – 3.8 V (20°C)', idleV: '0.5 – 0.9 V (90°C)' },
+    { pin: 'C1-41', circuit: 'TPS Track 1 Signal', keyOnV: '0.5 – 0.8 V (closed)', idleV: '0.6 – 0.9 V (idle)' },
+    { pin: 'C1-42', circuit: 'TPS 5V Reference', keyOnV: '4.9 – 5.1 V', idleV: '4.9 – 5.1 V' },
+    { pin: 'C2-05', circuit: 'Injector #1 Driver', keyOnV: '12.0 – 12.6 V', idleV: '13.5 – 14.2 V (3ms pulse)' },
+    { pin: 'C2-18', circuit: 'Sensor Ground (SGND)', keyOnV: '< 0.1 V', idleV: '< 0.1 V' },
+  ],
+
   faultPresets: [
     {
       id: 'ect_open_500',
