@@ -1,0 +1,252 @@
+/* APPWRITE FUNCTION: lab-engine (interactive automotive lab engine)
+Offline-capable educational lab simulator for battery & charging system.
+All simulated values are educational simulations only and are NOT real measurements.
+No AI or network required - works completely offline.
+Input: Exercise configuration via URL params or context
+Output: Student progress, scores, completion status
+NOTE: This is an EDUCATIONAL SIMULATOR only. All displayed values are SIMULATED DATA
+and are NOT real OBD-II readings. Never represent simulated values as actual measurements.
+*/
+
+import { useState, useEffect, useCallback } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { Button } from '../components/ui/Button';
+import { Voltage, Ohm, Sync, Connect, Disconnect, CheckCircle, XCircle, Clock, Shield } from 'lucide-react';
+
+import { LabExercise, LabStep, MultimeterMode, MultimeterReading, LabAttempt, FAULT_SCENARIOS, FaultScenarioKey } from '../types';
+// --- Exercise data (hardcoded for offline first use) ---
+// In a full implementation, this would come from the backend via learningService
+const exercise = useExerciseById(exerciseId);
+
+if (!exercise) {
+  return <div className="p-8 text-center">{t('lab.exercise_not_found')}</div>;
+}
+
+// --- Simulation state ---
+const [mode, setMode] = useState<MultimeterMode>('dc_voltage');
+const [range, setRange] = useState<number>(20);
+const [probeConnection, setProbeConnection] = useState<'disconnected' | 'connected'>('disconnected');
+const [terminalPolarity, setTerminalPolarity] = useState<'positive' | 'negative'>('positive');
+const [simulation, setSimulation] = useState<FAULT_SCENARIOS[FaultScenarioKey]>(FAULT_SCENARIOS.healthy);
+const [reading, setReading] = useState<MultimeterReading>({ noise: 0.1, rawValue: 0 });
+const [stepState, setStepState] = useState<{ current: number; wrongAttempts: number; completed: boolean }>({ current: 0, wrongAttempts: 0, completed: false });
+const [score, setScore] = useState(0);
+const [elapsedSec, setElapsedSec] = useState(0);
+const [mistakes, setMistakes] = useState(0);
+const [startTime, setStartTime] = useState<number | null>(null);
+
+// Start timer on mount
+useEffect(() => {
+  setStartTime(Date.now());
+  const timer = setInterval(() => {
+    if (startTime) {
+      setElapsedSec(Math.floor((Date.now() - startTime) / 1000));
+    }
+  }, 1000);
+  return () => clearInterval(timer);
+}, [startTime]);
+
+// Determine scenario from moduleId if no exercise specified
+useEffect(() => {
+  if (!exerciseId && moduleId) {
+    const lower = moduleId.toLowerCase();
+    if (lower.includes('resting')) setSimulation(FAULT_SCENARIOS.restingVoltage);
+    else if (lower.includes('cranking')) setSimulation(FAULT_SCENARIOS.crankingVoltage);
+    else if (lower.includes('charging')) setSimulation(FAULT_SCENARIOS.chargingVoltage);
+    else if (lower.includes('diagnose')) setSimulation(FAULT_SCENARIOS.diagnoseFault);
+    else setSimulation(FAULT_SCENARIOS.healthy);
+  }
+}, [moduleId, exerciseId]);
+// --- Multimeter simulator with scenario-based readings ---
+
+  // Generate a reading based on the current scenario and mode
+  const generateReading = useCallback((mode: MultimeterMode, scenario: typeof FAULT_SCENARIOS[FaultScenarioKey]) => {
+    let raw: number;
+
+    switch (mode) {
+      case 'dc_voltage': {
+        // Battery voltage: scenario resting voltage + small noise
+        raw = scenario.batteryResting + (Math.random() - 0.5) * 0.4;
+        break;
+      }
+      case 'resistance': {
+        // Resistance measurement: healthy battery shows low resistance, weak shows higher
+        raw = 0.5 + (Math.random() - 0.5) * 2;
+        break;
+      }
+      case 'continuity': {
+        // Continuity: healthy circuit = true, faulty = false
+        raw = Math.random() > 0.1 ? 0 : 1;
+        break;
+      }
+      default:
+        raw = 0;
+    }
+
+    return {
+      rawValue: Math.round(raw * 10) / 10,
+      noise: 0.1,
+      // Add mode-specific interpretation
+      ...(mode === 'dc_voltage' && { voltage: Math.round(raw * 10) / 10 }),
+      ...(mode === 'resistance' && { resistance: Math.round(raw * 10) / 10 }),
+      ...(mode === 'continuity' && { continuity: raw < 0.5 }),
+    };
+  }, []);
+
+  const updateReading = useCallback(() => {
+    setReading(generateReading(mode, simulation));
+  }, [mode, simulation]);
+
+  const isReadingOk = (voltage: number, range?: { min: number; max: number }): boolean => {
+    if (!range) return true; // No range specified = always OK
+    return voltage >= range.min && voltage <= range.max;
+  };
+const getHint = useCallback(() => {
+    const currentStep = exercise.steps[stepState.current];
+    if (!currentStep) return t('lab.no_hint', { defaultValue: 'No hint available' });
+    return currentStep.hint;
+  }, [exercise, stepState.current, t]);
+
+  // --- Step validator ---
+// --- Step validator ---
+
+  const validateStep = useCallback((step: LabStep, studentAction: any, interpretation: string) => {
+    // Check if the action matches the required action type
+    let isCorrect = false;
+    let reason = '';
+    let awardedPoints = 0;
+
+    switch (step.requiredAction) {
+      case 'mode': {
+        // Student must select the correct multimeter mode
+        const modeMap: Record<string, MultimeterMode> = {
+          'dc_voltage': 'dc_voltage',
+          'resistance': 'resistance',
+          'continuity': 'continuity',
+        };
+        isCorrect = studentAction.mode === modeMap[step.acceptableRange?.modeName || ''];
+        reason = isCorrect
+          ? t('lab.correct_mode', { defaultValue: 'Correct mode selected' })
+          : t('lab.incorrect_mode', { defaultValue: 'Wrong mode for this test' });
+        awardedPoints = isCorrect ? step.points : 0;
+        break;
+      }
+
+      case 'range': {
+        // Student must select the correct range
+        isCorrect = studentAction.range === step.acceptableRange?.min;
+        reason = isCorrect
+          ? t('lab.correct_range', { defaultValue: 'Correct range selected' })
+          : t('lab.incorrect_range', { defaultValue: 'Range not suitable for this measurement' });
+        awardedPoints = isCorrect ? step.points : 0;
+        break;
+      }
+
+      case 'probes': {
+        // Student must connect probes correctly
+        isCorrect = studentAction.probeConnection === 'connected' && studentAction.terminalPolarity === terminalPolarity;
+        reason = isCorrect
+          ? t('lab.correct_probes', { defaultValue: 'Probes connected correctly' })
+          : t('lab.incorrect_probes', { defaultValue: 'Check probe connections and polarity' });
+        awardedPoints = isCorrect ? step.points : 0;
+        break;
+      }
+
+      case 'interpretation': {
+        // Student must interpret the reading
+        const readingVal = reading.voltage || 0;
+        const isOk = isReadingOk(readingVal, step.acceptableRange);
+        isCorrect = interpretation.trim().toLowerCase().includes(isOk ? 'ok' : 'not ok');
+        reason = isCorrect
+          ? t('lab.correct_interpretation', { defaultValue: 'Correct interpretation' })
+          : t('lab.incorrect_interpretation', { defaultValue: 'Incorrect interpretation - please review' });
+        awardedPoints = isCorrect ? step.points : 0;
+        break;
+      }
+    }
+
+    // Update wrong attempts and hint logic
+    const newWrongAttempts = (stepState.wrongAttempts || 0) + (isCorrect ? 0 : 1);
+    const showHint = newWrongAttempts >= 2 && !stepState.completed;
+
+    setStepState((prev) => {
+      const completed = isCorrect || prev.completed;
+      return {
+        current: isCorrect ? prev.current : prev.current + 1,
+        wrongAttempts: newWrongAttempts,
+        completed,
+      };
+    });
+
+    // Award points only on first correct attempt
+    if (isCorrect) {
+      setScore((prev) => prev + awardedPoints);
+    }
+
+    return {
+      isCorrect,
+      reason,
+      awardedPoints,
+      showHint,
+    };
+  }, [reading, terminalPolarity, stepState, t]);
+
+  const getHint = useCallback(() => {
+    const currentStep = exercise.steps[stepState.current];
+    if (!currentStep) return t('lab.no_hint', { defaultValue: 'No hint available' });
+    return currentStep.hint;
+  }, [exercise, stepState.current, t]);
+
+// --- Finish handling ---
+// --- Finish handling ---
+  const handleFinish = useCallback(() => {
+    const currentStep = exercise.steps[stepState.current];
+    const passed = stepState.completed && score >= exercise.passScore;
+
+    // Save lab attempt to Appwrite (offline-friendly)
+    const userId = window.localStorage.getItem('appwriteUserId');
+    if (userId && exercise) {
+      const attempt: LabAttempt = {
+        userId,
+        exerciseId: exercise.id,
+        score,
+        durationSec: elapsedSec,
+        mistakes,
+        passed,
+        completedAt: new Date().toISOString(),
+      };
+
+      // Try to save via Appwrite (will work if connected, offline-friendly)
+      try {
+        // In offline mode, we'll just store locally
+        // In a real Appwrite-connected environment, this would use the function
+        // await databases.createDocument(DATABASE_ID, COLLECTIONS.LAB_ATTEMPTS, 'unique()', attempt, permissions);
+        console.log('Lab attempt recorded:', attempt);
+      } catch (err) {
+        console.error('Failed to save lab attempt:', err);
+      }
+    }
+
+    // Navigate to finish screen
+    navigate(`/lab/${exercise.moduleId}/finish?passed=${passed}&score=${score}&maxScore=${exercise.passScore}`);
+  }, [exercise, score, elapsedSec, mistakes, stepState.completed, navigate]);
+
+  // --- Reset exercise state ---
+  const resetExercise = useCallback(() => {
+    setSimulation(FAULT_SCENARIOS.healthy);
+    setMode('dc_voltage');
+    setRange(20);
+    setProbeConnection('disconnected');
+    setTerminalPolarity('positive');
+    setReading({ noise: 0.1, rawValue: 0 });
+    setStepState({ current: 0, wrongAttempts: 0, completed: false });
+    setScore(0);
+    setElapsedSec(0);
+    setMistakes(0);
+    updateReading();
+  }, [updateReading]);
+
+// --- JSX ---
+
+// --- Step validator ---
