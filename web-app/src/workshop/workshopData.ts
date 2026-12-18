@@ -751,6 +751,7 @@ export const SCENARIO_LABELS: Record<string, string> = {
   brokenWire: 'Broken positive cable',
   badAlternator: 'Faulty alternator',
   alternatorOvercharging: 'Alternator overcharging',
+  alternatorRectifierFault: 'Alternator rectifier fault (high AC ripple)',
   chargingCircuitVoltageDrop: 'Charging-circuit voltage drop',
 };
 

@@ -65,6 +65,9 @@ export const CHARGING_CIRCUIT_DROP_R = 0.3; // extra cable resistance while runn
 // ---- Operating constants ----
 export const ALTERNATOR_VOLTAGE = 14.2;    // regulated output, healthy alternator
 export const ALTERNATOR_OVERVOLTAGE = 15.5; // faulty regulator
+export const ALTERNATOR_RIPPLE_V = 0.12;    // healthy AC ripple at running output
+export const ALTERNATOR_HIGH_RIPPLE_V = 1.35; // explicit rectifier/diode fault ripple
+export const MAX_NORMAL_AC_RIPPLE_V = 0.5;  // above this indicates excessive AC ripple
 export const CHARGING_CURRENT_A = 10;      // current into battery when charging
 export const LOAD_CURRENT_A = 15;          // vehicle loads when alternator is dead
 export const ACC_LOAD_CURRENT_A = 3;       // accessories only (radio, lights)
@@ -90,6 +93,7 @@ export type ScenarioKey =
   | 'brokenWire'
   | 'badAlternator'
   | 'alternatorOvercharging'
+  | 'alternatorRectifierFault'
   | 'chargingCircuitVoltageDrop';
 
 export const SCENARIO_KEYS: readonly ScenarioKey[] = [
@@ -103,6 +107,7 @@ export const SCENARIO_KEYS: readonly ScenarioKey[] = [
   'brokenWire',
   'badAlternator',
   'alternatorOvercharging',
+  'alternatorRectifierFault',
   'chargingCircuitVoltageDrop',
 ] as const;
 
@@ -126,6 +131,8 @@ export interface Scenario {
   alternatorOk: boolean;
   /** Override alternator voltage (default: ALTERNATOR_VOLTAGE). */
   alternatorVoltage?: number;
+  /** AC ripple voltage (V AC) when running (default: ALTERNATOR_RIPPLE_V). */
+  alternatorRippleV?: number;
   /** Extra cable resistance added only during the running state. */
   runningCableR?: number;
   /** Human-readable description. */
@@ -145,6 +152,7 @@ const BASE: Omit<Scenario, 'key' | 'description' | 'symptoms' | 'dtcs'> = {
   fuseR: NORMAL_FUSE_R,
   fuseOpen: false,
   alternatorOk: true,
+  alternatorRippleV: ALTERNATOR_RIPPLE_V,
 };
 
 const SCENARIOS: Record<ScenarioKey, Scenario> = {
@@ -228,9 +236,18 @@ const SCENARIOS: Record<ScenarioKey, Scenario> = {
     ...BASE,
     alternatorOk: true,
     alternatorVoltage: ALTERNATOR_OVERVOLTAGE,
-    description: 'Faulty voltage regulator — alternator overcharging',
+    description: 'Faulty voltage regulator — alternator overcharging with normal AC ripple',
     symptoms: ['Battery boiling / swelling', 'Bulbs burning out early', 'Charging voltage above 14.7 V'],
     dtcs: ['P0563'],
+  },
+  alternatorRectifierFault: {
+    key: 'alternatorRectifierFault',
+    ...BASE,
+    alternatorOk: true,
+    alternatorRippleV: ALTERNATOR_HIGH_RIPPLE_V,
+    description: 'Faulty alternator rectifier diode — normal DC regulation with excessive AC ripple',
+    symptoms: ['Lights flicker or audio whine', 'Charging voltage may look normal', 'AC ripple above 0.5 V AC at B+'],
+    dtcs: ['P0620'],
   },
   chargingCircuitVoltageDrop: {
     key: 'chargingCircuitVoltageDrop',
@@ -391,9 +408,6 @@ export function solveCircuit(scenario: Scenario, keyState: KeyState): CircuitSta
   if (alternatorOk) {
     const i = CHARGING_CURRENT_A;
     const junction = altVoltage;
-    const fuseOut = junction + i * (NORMAL_FUSE_R + extraRunR + Rc); // upstream of the alternator output
-    const fuseIn = fuseOut;
-    const batPos = fuseOut - i * (NORMAL_FUSE_R + extraRunR + Rc);
     // Simplified: B+ is the alternator terminal; cable drop is from alternator to battery
     const batPosCalc = junction - i * (Rc + extraRunR);
     const body = i * Rg;
@@ -528,5 +542,123 @@ export function validateReading(
   return {
     withinTolerance: false,
     errorMessage: diff > 0 ? 'Reading is higher than expected.' : 'Reading is lower than expected.',
+  };
+}
+
+export interface AcVoltageResult {
+  acRippleV: number;
+  status: 'normal' | 'high_ripple' | 'no_output';
+  explanationEn: string;
+  explanationAm: string;
+}
+
+/**
+ * Simulated AC ripple voltage across the charging circuit (red on ALT_BPLUS, black on BAT_NEG/ALT_GND).
+ * Healthy alternator ripple is <= 0.5 V AC; a failing diode bridge produces > 1.0 V AC ripple.
+ * Ripple is taken from scenario.alternatorRippleV and is independent of regulator DC voltage.
+ */
+export function readAcVoltage(
+  scenario: Scenario,
+  keyState: KeyState,
+  red: NodeId,
+  black: NodeId,
+): AcVoltageResult {
+  const validPair =
+    (red === 'ALT_BPLUS' && (black === 'BAT_NEG' || black === 'ALT_GND')) ||
+    (black === 'ALT_BPLUS' && (red === 'BAT_NEG' || red === 'ALT_GND'));
+
+  if (!validPair) {
+    return {
+      acRippleV: 0,
+      status: 'no_output',
+      explanationEn:
+        '0.00 V AC — AC ripple is measured between the alternator B+ output and a ground return (BAT_NEG or ALT_GND).',
+      explanationAm:
+        '0.00 V AC — የAC ሪፕል የሚለካው ከአልተርኔተር B+ ውጤት እና ከመሬት መመለሻ (BAT_NEG ወይም ALT_GND) መካከል ነው።',
+    };
+  }
+  if (keyState !== 'running' || scenario.fuseOpen) {
+    return {
+      acRippleV: 0,
+      status: 'no_output',
+      explanationEn: '0.00 V AC — No AC ripple because the engine is not running or the circuit is open.',
+      explanationAm: '0.00 V AC — ሞተሩ ስላልተነሳ ወይም ሰርኪውቱ ክፍት ስለሆነ የAC ሪፕል የለም።',
+    };
+  }
+  if (!scenario.alternatorOk) {
+    return {
+      acRippleV: 0.02,
+      status: 'no_output',
+      explanationEn: '0.02 V AC — Alternator has no output.',
+      explanationAm: '0.02 V AC — አልተርኔተሩ ምንም ኃይል እያመነጨ አይደለም።',
+    };
+  }
+  const ripple = scenario.alternatorRippleV ?? ALTERNATOR_RIPPLE_V;
+  if (ripple > MAX_NORMAL_AC_RIPPLE_V) {
+    return {
+      acRippleV: ripple,
+      status: 'high_ripple',
+      explanationEn: `${ripple.toFixed(2)} V AC — Excessive AC ripple (>${MAX_NORMAL_AC_RIPPLE_V} V AC) indicates a faulty alternator rectifier diode; evaluate DC charging voltage and the voltage regulator separately.`,
+      explanationAm: `${ripple.toFixed(2)} V AC — ከፍተኛ የAC ሪፕል (>${MAX_NORMAL_AC_RIPPLE_V} V AC) የአልተርኔተር ሬክቲፋየር ዳዮድ መበላሸትን ያሳያል፤ የDC የመሙላት ቮልቴጅንና የቮልቴጅ ተቆጣጣሪውን ለየብቻ ይመዝኑ።`,
+    };
+  }
+  return {
+    acRippleV: ripple,
+    status: 'normal',
+    explanationEn: `${ripple.toFixed(2)} V AC — Normal alternator AC ripple (<${MAX_NORMAL_AC_RIPPLE_V} V AC); evaluate DC charging voltage and the voltage regulator separately.`,
+    explanationAm: `${ripple.toFixed(2)} V AC — ትክክለኛ የአልተርኔተር AC ሪፕል (<${MAX_NORMAL_AC_RIPPLE_V} V AC)፤ የDC የመሙላት ቮልቴጅንና የቮልቴጅ ተቆጣጣሪውን ለየብቻ ይመዝኑ።`,
+  };
+}
+
+export type DiodeTestStatus =
+  | 'normal'
+  | 'reverse_blocking'
+  | 'open'
+  | 'shorted'
+  | 'energized_warning'
+  | 'unsupported';
+
+export interface DiodeTestResult {
+  forwardDropV: number | 'OL' | null;
+  status: DiodeTestStatus;
+  explanationEn: string;
+  explanationAm: string;
+}
+
+/**
+ * Simulated diode test (must be performed with key OFF).
+ *
+ * The circuit model only exposes external battery/starting/charging nodes. It
+ * does not model internal alternator rectifier diode junctions, so diode tests
+ * across external nodes (including ALT_BPLUS/BAT_POS and fuse terminals) return
+ * an explicit unsupported result rather than a fabricated voltage drop.
+ */
+export function readDiodeTest(
+  scenario: Scenario,
+  keyState: KeyState,
+  red: NodeId,
+  black: NodeId,
+): DiodeTestResult {
+  if (keyState !== 'off') {
+    return {
+      forwardDropV: 'OL',
+      status: 'energized_warning',
+      explanationEn: 'Turn the ignition key OFF before performing a diode test.',
+      explanationAm: 'የዳዮድ ፍተሻ ከማድረግዎ በፊት ቁልፉን (Ignition) ያጥፉ።',
+    };
+  }
+
+  // The Scenario parameter is part of the shared meter API but diode junctions
+  // are not modelled, so no scenario property can produce a valid reading.
+  void scenario;
+  const testPath = `${red} → ${black}`;
+
+  return {
+    forwardDropV: null,
+    status: 'unsupported',
+    explanationEn:
+      `Unsupported test (${testPath}) — internal alternator rectifier diode junctions are not modelled, so no diode reading is shown. ALT_BPLUS/BAT_POS is an external circuit path, and a fuse (FUSE_IN/FUSE_OUT) is not a diode. Test fuses with continuity or resistance mode (ignition OFF).`,
+    explanationAm:
+      `የማይደገፍ ፍተሻ (${testPath}) — የአልተርኔተር ውስጣዊ ሬክቲፋየር ዳዮድ መገናኛዎች በሞዴሉ ውስጥ አልተካተቱም፤ ስለዚህ የዳዮድ ንባብ አይታይም። ALT_BPLUS/BAT_POS የውጭ ዑደት መስመር ነው፤ ፊውዝ (FUSE_IN/FUSE_OUT) ደግሞ ዳዮድ አይደለም። ፊውዞችን በቀጣይነት ወይም በመቋቋም ሁኔታ (ቁልፍ OFF) ይፈትሹ።`,
   };
 }

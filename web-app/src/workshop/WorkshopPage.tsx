@@ -25,7 +25,8 @@ import {
   Info,
   KeyRound,
   Loader2,
-  Play,
+  Maximize2,
+  Minimize2,
   RotateCcw,
   ScanLine,
   ShieldCheck,
@@ -71,6 +72,7 @@ import {
   type MeterReading,
 } from './workshopEngine';
 import { ANATOMY_GROUPS, pickAnatomyText } from './anatomy';
+import { getComponentInspection } from './componentInspectionData';
 import { GuidedWorkshopPanel } from './GuidedWorkshopPanel';
 import {
   attemptOilChangeAction,
@@ -88,6 +90,8 @@ import {
   inspectionScore,
 } from './inspection';
 import { isWebGLAvailable } from './webgl';
+import { toggleHiddenPart } from './sceneControls';
+import { toggleWorkshopFullscreen } from './fullscreen';
 
 const WorkshopScene = React.lazy(() => import('./WorkshopScene'));
 
@@ -177,7 +181,21 @@ function systemLabel(systemId: WorkshopSystemId): string {
   return SYSTEMS.find((system) => system.id === systemId)?.label ?? systemId;
 }
 
-function interpretMeter(meter: MeterReading, keyState: KeyState): string {
+const METER_MODE_LABELS: Record<MeterMode, string> = {
+  dc_voltage: 'DC voltage',
+  voltage_drop: 'Voltage drop',
+  resistance: 'Resistance',
+  continuity: 'Continuity',
+  ac_voltage: 'AC ripple voltage',
+  diode: 'Diode test',
+};
+
+function interpretMeter(meter: MeterReading, keyState: KeyState, language: string): string {
+  if (meter.mode === 'ac_voltage' || meter.mode === 'diode') {
+    const explanation =
+      language === 'am' ? meter.explanationAm ?? meter.explanationEn : meter.explanationEn;
+    if (explanation) return explanation;
+  }
   if (meter.error) return meter.error;
   if (meter.mode === 'dc_voltage' && typeof meter.value === 'number') {
     if (meter.value < 0) return 'Negative reading: the red and black probes are reversed.';
@@ -199,15 +217,21 @@ function interpretMeter(meter: MeterReading, keyState: KeyState): string {
       drop.inSpec ? 'within' : 'above'
     } the ${drop.limitMv} mV limit.`;
   }
-  if (meter.mode === 'resistance' && typeof meter.value === 'number') {
-    return meter.value >= 999
-      ? 'This pair is not modelled as a resistance path.'
-      : 'Resistance measured with the circuit de-energised.';
+  if (meter.mode === 'resistance') {
+    if (meter.display === 'OL') {
+      return 'Open circuit: the measured path has no continuity.';
+    }
+    if (typeof meter.value === 'number' && meter.value >= 999) {
+      return 'This pair is not modelled as a resistance path.';
+    }
+    if (typeof meter.value === 'number') {
+      return 'Resistance measured with the circuit de-energised.';
+    }
   }
   if (meter.mode === 'continuity') {
-    return meter.value === true
-      ? 'Continuity: the circuit is closed.'
-      : 'Open circuit: no continuity.';
+    if (meter.value === true) return 'Continuity: the circuit is closed.';
+    if (meter.value === false) return 'Open circuit: no continuity.';
+    return 'This pair is not modelled for continuity testing.';
   }
   return 'Place both probes on electrical test points.';
 }
@@ -253,6 +277,22 @@ export interface WorkshopPageProps {
   forceWebGL?: boolean;
 }
 
+function InspectionTextList({
+  items,
+  testId,
+}: {
+  items: string[];
+  testId: string;
+}): React.ReactElement {
+  return (
+    <ul data-testid={testId} className="list-disc space-y-0.5 pl-4 text-[10px] leading-relaxed text-slate-400">
+      {items.map((item, index) => (
+        <li key={index}>{item}</li>
+      ))}
+    </ul>
+  );
+}
+
 export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElement {
   const { t, i18n } = useTranslation();
   const langCode = (['en', 'am', 'om', 'sid'].includes(i18n.language) ? i18n.language : 'en') as
@@ -266,11 +306,20 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
   const [mode, setMode] = useState<WorkshopMode>('explore');
   const [activeSystem, setActiveSystem] = useState<WorkshopSystemId>('electrical');
   const [selectedPart, setSelectedPart] = useState<WorkshopPartId | null>('battery');
+  const [inspectionLanguage, setInspectionLanguage] = useState<'en' | 'am'>(
+    langCode === 'am' ? 'am' : 'en',
+  );
   const [cameraView, setCameraView] = useState<CameraView>('engine');
   const [openHood, setOpenHood] = useState(true);
   const [openDoors, setOpenDoors] = useState(false);
   const [openTrunk, setOpenTrunk] = useState(false);
   const [xray, setXray] = useState(false);
+  const [exploded, setExploded] = useState(false);
+  const [hiddenParts, setHiddenParts] = useState<Set<WorkshopPartId>>(() => new Set());
+  const [resetCameraTrigger, setResetCameraTrigger] = useState(0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const centerPanelRef = useRef<HTMLElement | null>(null);
+  const fallbackFullscreenRef = useRef(false);
   const [removedEngineParts, setRemovedEngineParts] = useState<Set<WorkshopPartId>>(
     () => new Set(),
   );
@@ -318,6 +367,10 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
   );
 
   const selectedPartInfo = useMemo(() => getWorkshopPart(selectedPart), [selectedPart]);
+  const selectedInspection = useMemo(
+    () => getComponentInspection(selectedPart),
+    [selectedPart],
+  );
   const anatomyForSelected = useMemo(
     () =>
       ANATOMY_GROUPS.flatMap((group) => group.entries).find(
@@ -335,6 +388,71 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
       : mode === 'inspect' && !inspectionState.completed
         ? currentInspectionTarget?.part ?? null
         : null;
+
+  // Keep the current task target visible so a visibility toggle can never make
+  // a required component impossible to click.
+  useEffect(() => {
+    if (!taskTargetPart) return;
+    setHiddenParts((previous) =>
+      previous.has(taskTargetPart) ? toggleHiddenPart(previous, taskTargetPart) : previous,
+    );
+  }, [taskTargetPart]);
+
+  useEffect(() => {
+    setInspectionLanguage(langCode === 'am' ? 'am' : 'en');
+  }, [langCode]);
+
+  // Sync fullscreen state when the user exits with Esc or the browser refuses
+  // a transition. Native fullscreen and the CSS fallback share one flag.
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncFullscreen = (): void => {
+      const native =
+        centerPanelRef.current !== null &&
+        document.fullscreenElement === centerPanelRef.current;
+      setIsFullscreen(native || fallbackFullscreenRef.current);
+    };
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('fullscreenerror', syncFullscreen);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('fullscreenerror', syncFullscreen);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isFullscreen || !fallbackFullscreenRef.current || typeof window === 'undefined') {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      fallbackFullscreenRef.current = false;
+      setIsFullscreen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isFullscreen]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const previousOverflow = document.body.style.overflow;
+    if (isFullscreen) document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [isFullscreen]);
+
+  const togglePartVisibility = useCallback(
+    (partId: WorkshopPartId): void => {
+      if (partId === taskTargetPart) return;
+      setHiddenParts((previous) => toggleHiddenPart(previous, partId));
+    },
+    [taskTargetPart],
+  );
+
+  const showAllParts = useCallback((): void => {
+    setHiddenParts(new Set());
+  }, []);
 
   const saveAttempt = useCallback(
     async (exerciseId: string, score: number, mistakes: number, startedAt: number): Promise<void> => {
@@ -506,11 +624,19 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
     setProbeMessage(null);
   };
 
-  const useTestPoint = (partId: WorkshopPartId): void => {
+  const armMultimeterAtTestPoint = (partId: WorkshopPartId): void => {
+    if (!nodeForPart(partId)) {
+      setProbeMessage('This component is not an electrical test point.');
+      return;
+    }
+
     setSelectedPart(partId);
     changeMode('multimeter');
-    setActiveProbe('red');
-    setProbeMessage('Red probe armed. Click a second electrical test point to complete the circuit.');
+    setRedProbe(partId);
+    setActiveProbe('black');
+    setProbeMessage(
+      'Red probe connected to this test point. Choose the black probe test point to complete the measurement.',
+    );
   };
 
   const resetOil = (): void => {
@@ -580,37 +706,87 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
         </p>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
-        {systemParts.map((part) => (
-          <button
-            key={part.id}
-            type="button"
-            onClick={() => handleSelectPart(part.id, 'list')}
-            className={`w-full rounded-lg border px-2 py-2 text-left transition-colors ${
-              selectedPart === part.id
-                ? 'border-cyan-400/50 bg-cyan-400/10'
-                : 'border-white/5 bg-white/[0.02] hover:bg-white/5'
-            }`}
-          >
-            <span className="flex items-start gap-1.5">
-              {part.testPoint ? (
-                <Zap className="mt-0.5 h-3 w-3 shrink-0 text-cyan-400" />
-              ) : (
-                <CircleDot className="mt-0.5 h-3 w-3 shrink-0 text-slate-600" />
-              )}
-              <span className="min-w-0">
-                <span className="block text-[11px] font-semibold leading-tight text-slate-200">
-                  {part.label}
-                </span>
-                {part.informationOnly && (
-                  <span className="mt-0.5 block text-[9px] uppercase tracking-wide text-slate-500">
-                    Information only
+      <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h3 className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+            Components
+          </h3>
+          {hiddenParts.size > 0 && (
+            <button
+              type="button"
+              onClick={showAllParts}
+              className="rounded-md border border-cyan-400/30 bg-cyan-400/10 px-2 py-1 text-[9px] font-bold text-cyan-200 hover:bg-cyan-400/15"
+            >
+              Show all ({hiddenParts.size})
+            </button>
+          )}
+        </div>
+        <div className="space-y-1">
+          {systemParts.map((part) => {
+            const isHidden = hiddenParts.has(part.id);
+            const isTaskTarget = part.id === taskTargetPart;
+            return (
+              <div
+                key={part.id}
+                className={`flex items-stretch gap-1 rounded-lg border transition-colors ${
+                  selectedPart === part.id
+                    ? 'border-cyan-400/50 bg-cyan-400/10'
+                    : 'border-white/5 bg-white/[0.02]'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => handleSelectPart(part.id, 'list')}
+                  className="min-w-0 flex-1 px-2 py-2 text-left hover:bg-white/5"
+                >
+                  <span className={`flex items-start gap-1.5 ${isHidden ? 'opacity-50' : ''}`}>
+                    {part.testPoint ? (
+                      <Zap className="mt-0.5 h-3 w-3 shrink-0 text-cyan-400" />
+                    ) : (
+                      <CircleDot className="mt-0.5 h-3 w-3 shrink-0 text-slate-600" />
+                    )}
+                    <span className="min-w-0">
+                      <span className="block text-[11px] font-semibold leading-tight text-slate-200">
+                        {part.label}
+                      </span>
+                      {part.informationOnly && (
+                        <span className="mt-0.5 block text-[9px] uppercase tracking-wide text-slate-500">
+                          Information only
+                        </span>
+                      )}
+                      {isHidden && (
+                        <span className="mt-0.5 block text-[9px] font-bold uppercase tracking-wide text-amber-300">
+                          Hidden in 3D
+                        </span>
+                      )}
+                    </span>
                   </span>
-                )}
-              </span>
-            </span>
-          </button>
-        ))}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => togglePartVisibility(part.id)}
+                  disabled={isTaskTarget}
+                  aria-label={isHidden ? `Show ${part.label}` : `Hide ${part.label}`}
+                  aria-pressed={isHidden}
+                  title={
+                    isTaskTarget
+                      ? 'Task target stays visible'
+                      : isHidden
+                        ? 'Show component'
+                        : 'Hide component'
+                  }
+                  className={`flex w-8 shrink-0 items-center justify-center rounded-r-lg border-l border-white/5 text-slate-400 transition-colors ${
+                    isHidden
+                      ? 'bg-amber-400/10 text-amber-300'
+                      : 'hover:bg-white/5 hover:text-slate-100'
+                  } disabled:cursor-not-allowed disabled:opacity-30`}
+                >
+                  {isHidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       <div>
@@ -657,104 +833,215 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
       </div>
     </aside>
   );
-  const renderCenterPanel = (): React.ReactNode => (
-    <section className="relative order-1 h-[58vh] min-h-[420px] overflow-hidden rounded-2xl border border-white/10 bg-[#050a10] xl:order-2 xl:h-full">
-      <SceneErrorBoundary>
-        <Suspense
-          fallback={
-            <div className="flex h-full items-center justify-center gap-2 text-xs text-slate-400">
-              <Loader2 className="h-4 w-4 animate-spin" /> Loading 3D workshop…
-            </div>
-          }
-        >
-          <WorkshopScene
-            selectedPart={selectedPart}
-            taskTargetPart={taskTargetPart}
-            redProbe={redProbe}
-            blackProbe={blackProbe}
-            openHood={openHood}
-            openDoors={openDoors}
-            openTrunk={openTrunk}
-            xray={xray}
-            cameraView={cameraView}
-            warningOn={warningOn}
-            engineRunning={keyState === 'running'}
-            removedParts={removedEngineParts}
-            onSelectPart={(part) => handleSelectPart(part, 'scene')}
-          />
-        </Suspense>
-      </SceneErrorBoundary>
+  const renderCenterPanel = (): React.ReactNode => {
+    const toggleFullscreen = async (): Promise<void> => {
+      if (typeof document === 'undefined') return;
+      const result = await toggleWorkshopFullscreen(
+        centerPanelRef.current,
+        document,
+        fallbackFullscreenRef.current,
+      );
+      fallbackFullscreenRef.current = result.mode === 'fallback' && result.active;
+      setIsFullscreen(result.active);
+    };
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3">
-        <div className="pointer-events-auto rounded-xl border border-white/10 bg-black/60 p-3 backdrop-blur">
-          <div className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-widest text-slate-400">
-            <BatteryCharging className="h-3.5 w-3.5 text-cyan-400" /> Battery voltage
-          </div>
-          <div
-            className={`mt-1 font-mono text-2xl font-bold ${
-              warningOn ? 'text-amber-300' : 'text-cyan-300'
-            }`}
+    return (
+      <section
+        ref={centerPanelRef}
+        data-testid="workshop-center-panel"
+        data-fullscreen={isFullscreen ? 'true' : 'false'}
+        className={`relative order-1 overflow-hidden rounded-2xl border border-white/10 bg-[#050a10] xl:order-2 ${
+          isFullscreen
+            ? 'fixed inset-0 z-50 h-screen w-screen rounded-none'
+            : 'h-[58vh] min-h-[360px] xl:h-full xl:min-h-[420px]'
+        }`}
+      >
+        <SceneErrorBoundary>
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center gap-2 text-xs text-slate-400">
+                <Loader2 className="h-4 w-4 animate-spin" /> Loading 3D workshop…
+              </div>
+            }
           >
-            {battery.toFixed(2)} <span className="text-sm">V</span>
-          </div>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[9px] text-slate-400">
-            <span className="rounded bg-white/10 px-1.5 py-0.5 font-bold text-slate-200">
-              {KEY_STATE_LABELS[keyState]}
-            </span>
-            <span>{SCENARIO_LABELS[scenarioKey]}</span>
-          </div>
-        </div>
+            <WorkshopScene
+              selectedPart={selectedPart}
+              taskTargetPart={taskTargetPart}
+              redProbe={redProbe}
+              blackProbe={blackProbe}
+              openHood={openHood}
+              openDoors={openDoors}
+              openTrunk={openTrunk}
+              xray={xray}
+              cameraView={cameraView}
+              warningOn={warningOn}
+              engineRunning={keyState === 'running'}
+              removedParts={removedEngineParts}
+              exploded={exploded}
+              hiddenParts={hiddenParts}
+              resetCameraTrigger={resetCameraTrigger}
+              onSelectPart={(part) => handleSelectPart(part, 'scene')}
+            />
+          </Suspense>
+        </SceneErrorBoundary>
 
-        <div className="pointer-events-auto max-w-[48%] rounded-xl border border-white/10 bg-black/60 p-3 text-right backdrop-blur">
-          <div className="text-[9px] font-bold uppercase tracking-widest text-slate-500">
-            Selected component
-          </div>
-          <div className="mt-0.5 text-xs font-bold text-white">
-            {selectedPartInfo?.label ?? 'None'}
-          </div>
-          {selectedPartInfo?.testPoint && (
-            <div className="mt-1 text-[9px] font-bold text-cyan-300">
-              Test point · {selectedPartInfo.electricalNode}
+        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-2 sm:p-3">
+          <div className="pointer-events-auto rounded-xl border border-white/10 bg-black/60 p-2 backdrop-blur sm:p-3">
+            <div className="flex items-center gap-1.5 text-[8px] font-bold uppercase tracking-widest text-slate-400 sm:text-[9px]">
+              <BatteryCharging className="h-3.5 w-3.5 text-cyan-400" /> Battery voltage
             </div>
-          )}
-          {taskTargetPart && (
-            <div className="mt-1 inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[9px] font-bold uppercase text-amber-200">
-              <CircleDot className="h-2.5 w-2.5" /> Task target
-            </div>
-          )}
-        </div>
-      </div>
-
-      {warningOn && (
-        <div className="pointer-events-none absolute left-3 top-[118px] inline-flex items-center gap-1 rounded-full border border-red-400/30 bg-red-500/15 px-2 py-1 text-[9px] font-bold uppercase tracking-wide text-red-200">
-          <AlertTriangle className="h-3 w-3" /> Warning · check charging system
-        </div>
-      )}
-
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap items-end justify-between gap-2 bg-gradient-to-t from-black/75 to-transparent p-3 pt-10">
-        <div className="pointer-events-auto flex flex-wrap gap-1">
-          {(Object.keys(CAMERA_VIEW_LABELS) as CameraView[]).map((view) => (
-            <button
-              key={view}
-              type="button"
-              onClick={() => setCameraView(view)}
-              className={`rounded-lg border px-2 py-1.5 text-[10px] font-semibold ${
-                cameraView === view
-                  ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-200'
-                  : 'border-white/10 bg-black/40 text-slate-300 hover:bg-black/60'
+            <div
+              className={`mt-1 font-mono text-xl font-bold sm:text-2xl ${
+                warningOn ? 'text-amber-300' : 'text-cyan-300'
               }`}
             >
-              {CAMERA_VIEW_LABELS[view]}
-            </button>
-          ))}
+              {battery.toFixed(2)} <span className="text-sm">V</span>
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[8px] text-slate-400 sm:text-[9px]">
+              <span className="rounded bg-white/10 px-1.5 py-0.5 font-bold text-slate-200">
+                {KEY_STATE_LABELS[keyState]}
+              </span>
+              <span>{SCENARIO_LABELS[scenarioKey]}</span>
+            </div>
+          </div>
+
+          <div className="pointer-events-auto max-w-[52%] rounded-xl border border-white/10 bg-black/60 p-2 text-right backdrop-blur sm:max-w-[48%] sm:p-3">
+            <div className="text-[8px] font-bold uppercase tracking-widest text-slate-500 sm:text-[9px]">
+              Selected component
+            </div>
+            <div className="mt-0.5 text-[10px] font-bold text-white sm:text-xs">
+              {selectedPartInfo?.label ?? 'None'}
+            </div>
+            {selectedPartInfo?.testPoint && (
+              <div className="mt-1 text-[8px] font-bold text-cyan-300 sm:text-[9px]">
+                Test point · {selectedPartInfo.electricalNode}
+              </div>
+            )}
+            {taskTargetPart && (
+              <div className="mt-1 inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[8px] font-bold uppercase text-amber-200 sm:text-[9px]">
+                <CircleDot className="h-2.5 w-2.5" /> Task target
+              </div>
+            )}
+          </div>
         </div>
-        <div className="pointer-events-none text-right text-[9px] text-slate-400">
-          <div>Drag to orbit · scroll to zoom · click a part</div>
-          <div>{xray ? 'X-ray body on' : 'Solid body'}</div>
+
+        {warningOn && (
+          <div className="pointer-events-none absolute left-2 top-[104px] inline-flex items-center gap-1 rounded-full border border-red-400/30 bg-red-500/15 px-2 py-1 text-[8px] font-bold uppercase tracking-wide text-red-200 sm:left-3 sm:top-[118px] sm:text-[9px]">
+            <AlertTriangle className="h-3 w-3" /> Warning · check charging system
+          </div>
+        )}
+
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-2 bg-gradient-to-t from-black/80 to-transparent p-2 pt-10 sm:p-3">
+          <div
+            data-testid="active-mode-indicators"
+            className="pointer-events-auto flex flex-wrap items-center gap-1"
+          >
+            <span className="rounded-full border border-cyan-400/30 bg-black/50 px-2 py-0.5 text-[8px] font-bold uppercase tracking-wide text-cyan-200 sm:text-[9px]">
+              View: {CAMERA_VIEW_LABELS[cameraView]}
+            </span>
+            <span
+              className={`rounded-full border px-2 py-0.5 text-[8px] font-bold uppercase tracking-wide sm:text-[9px] ${
+                xray
+                  ? 'border-cyan-400/40 bg-cyan-400/15 text-cyan-200'
+                  : 'border-white/10 bg-black/50 text-slate-400'
+              }`}
+            >
+              {xray ? 'X-ray ON' : 'X-ray off'}
+            </span>
+            <span
+              className={`rounded-full border px-2 py-0.5 text-[8px] font-bold uppercase tracking-wide sm:text-[9px] ${
+                exploded
+                  ? 'border-amber-400/40 bg-amber-400/15 text-amber-200'
+                  : 'border-white/10 bg-black/50 text-slate-400'
+              }`}
+            >
+              {exploded ? 'Exploded ON' : 'Exploded off'}
+            </span>
+            {hiddenParts.size > 0 && (
+              <span className="rounded-full border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 text-[8px] font-bold uppercase tracking-wide text-amber-200 sm:text-[9px]">
+                {hiddenParts.size} hidden
+              </span>
+            )}
+            <span
+              className={`rounded-full border px-2 py-0.5 text-[8px] font-bold uppercase tracking-wide sm:text-[9px] ${
+                isFullscreen
+                  ? 'border-emerald-400/40 bg-emerald-400/15 text-emerald-200'
+                  : 'border-white/10 bg-black/50 text-slate-400'
+              }`}
+            >
+              {isFullscreen ? 'Full screen ON' : 'Full screen off'}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div className="pointer-events-auto flex max-w-full flex-wrap gap-1">
+              {(Object.keys(CAMERA_VIEW_LABELS) as CameraView[]).map((view) => (
+                <button
+                  key={view}
+                  type="button"
+                  onClick={() => setCameraView(view)}
+                  aria-pressed={cameraView === view}
+                  className={`min-h-[34px] touch-manipulation rounded-lg border px-2 py-1.5 text-[10px] font-semibold ${
+                    cameraView === view
+                      ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-200'
+                      : 'border-white/10 bg-black/40 text-slate-300 hover:bg-black/60'
+                  }`}
+                >
+                  {CAMERA_VIEW_LABELS[view]}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setExploded((v) => !v)}
+                aria-pressed={exploded}
+                className={`min-h-[34px] touch-manipulation rounded-lg border px-2 py-1.5 text-[10px] font-semibold ${
+                  exploded
+                    ? 'border-amber-400/50 bg-amber-400/15 text-amber-200'
+                    : 'border-white/10 bg-black/40 text-slate-300 hover:bg-black/60'
+                }`}
+              >
+                {exploded ? 'Exploded: ON' : 'Explode'}
+              </button>
+              <button
+                type="button"
+                aria-label="Reset camera"
+                onClick={() => setResetCameraTrigger((n) => n + 1)}
+                className="inline-flex min-h-[34px] touch-manipulation items-center gap-1 rounded-lg border border-white/10 bg-black/40 px-2 py-1.5 text-[10px] font-semibold text-slate-300 hover:bg-black/60"
+              >
+                <RotateCcw className="h-3 w-3" /> Reset cam
+              </button>
+              <button
+                type="button"
+                data-testid="fullscreen-toggle"
+                aria-pressed={isFullscreen}
+                onClick={() => {
+                  void toggleFullscreen();
+                }}
+                className={`inline-flex min-h-[34px] touch-manipulation items-center gap-1 rounded-lg border px-2 py-1.5 text-[10px] font-semibold ${
+                  isFullscreen
+                    ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-200'
+                    : 'border-white/10 bg-black/40 text-slate-300 hover:bg-black/60'
+                }`}
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="h-3 w-3" />
+                ) : (
+                  <Maximize2 className="h-3 w-3" />
+                )}
+                {isFullscreen ? 'Exit full' : 'Fullscreen'}
+              </button>
+            </div>
+            <div className="pointer-events-none text-right text-[8px] text-slate-400 sm:text-[9px]">
+              <div>Drag to orbit · scroll to zoom · click a part</div>
+              <div>Explode separates parts outward; reset restores camera view.</div>
+            </div>
+          </div>
         </div>
-      </div>
-    </section>
-  );
+      </section>
+    );
+  };
+  const inspectionPick = (en: string, am: string): string =>
+    inspectionLanguage === 'am' ? am : en;
   const renderDetailsPanel = (): React.ReactNode => (
     <div className="rounded-2xl border border-white/10 bg-[#0b1520] p-4">
       <div className="flex items-center justify-between gap-2">
@@ -770,6 +1057,41 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
 
       {selectedPartInfo ? (
         <div className="mt-3 space-y-2">
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-white/5 bg-black/20 px-2 py-1.5">
+            <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+              {inspectionPick('Inspection data', 'የመርማሪያ መረጃ')}
+            </span>
+            <div
+              role="group"
+              aria-label="Inspection language"
+              className="flex items-center gap-1"
+            >
+              <button
+                type="button"
+                aria-pressed={inspectionLanguage === 'en'}
+                onClick={() => setInspectionLanguage('en')}
+                className={`rounded px-2 py-0.5 text-[9px] font-bold ${
+                  inspectionLanguage === 'en'
+                    ? 'bg-cyan-400/20 text-cyan-200'
+                    : 'text-slate-500 hover:text-slate-300'
+                }`}
+              >
+                English
+              </button>
+              <button
+                type="button"
+                aria-pressed={inspectionLanguage === 'am'}
+                onClick={() => setInspectionLanguage('am')}
+                className={`rounded px-2 py-0.5 text-[9px] font-bold ${
+                  inspectionLanguage === 'am'
+                    ? 'bg-cyan-400/20 text-cyan-200'
+                    : 'text-slate-500 hover:text-slate-300'
+                }`}
+              >
+                አማርኛ
+              </button>
+            </div>
+          </div>
           <div>
             <h3 className="text-sm font-bold leading-tight text-white">
               {pickAnatomyText(langCode, selectedPartInfo.label, anatomyForSelected?.labelAm)}
@@ -803,7 +1125,7 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
           {selectedPartInfo.testPoint && (
             <button
               type="button"
-              onClick={() => useTestPoint(selectedPartInfo.id)}
+              onClick={() => armMultimeterAtTestPoint(selectedPartInfo.id)}
               className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-cyan-400/30 bg-cyan-400/10 px-3 py-2 text-[11px] font-bold text-cyan-200 hover:bg-cyan-400/15"
             >
               <Zap className="h-3.5 w-3.5" /> Use with multimeter
@@ -825,6 +1147,128 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
             <p className="text-[9px] leading-relaxed text-slate-500">
               This system is not electrically modelled. No measured value is shown.
             </p>
+          )}
+          {selectedInspection && (
+            <div
+              data-testid="component-inspection"
+              data-language={inspectionLanguage}
+              className="space-y-2 border-t border-white/10 pt-2"
+            >
+              <h4
+                data-testid="inspection-name"
+                className="text-[11px] font-bold text-cyan-100"
+              >
+                {inspectionPick(selectedInspection.nameEn, selectedInspection.nameAm)}
+              </h4>
+              <div>
+                <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                  {inspectionPick('Location', 'ቦታ')}
+                </p>
+                <p data-testid="inspection-location" className="text-[10px] leading-relaxed text-slate-300">
+                  {inspectionPick(selectedInspection.locationEn, selectedInspection.locationAm)}
+                </p>
+              </div>
+              <div>
+                <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                  {inspectionPick('Operating principle', 'የአሰራር መርህ')}
+                </p>
+                <p data-testid="inspection-principle" className="text-[10px] leading-relaxed text-slate-300">
+                  {inspectionPick(
+                    selectedInspection.operatingPrincipleEn,
+                    selectedInspection.operatingPrincipleAm,
+                  )}
+                </p>
+              </div>
+              <div className="rounded-lg border border-amber-400/20 bg-amber-400/5 p-2">
+                <p className="text-[9px] font-bold uppercase tracking-wider text-amber-300">
+                  {inspectionPick('General reference values', 'አጠቃላይ ማጣቀሻ እሴቶች')}
+                </p>
+                <p data-testid="inspection-reference" className="text-[10px] leading-relaxed text-amber-100/80">
+                  {inspectionPick(
+                    selectedInspection.generalReferenceValues,
+                    selectedInspection.generalReferenceValuesAm,
+                  )}
+                </p>
+              </div>
+              <div>
+                <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                  {inspectionPick('Electrical connections', 'የኤሌክትሪክ ግንኙነቶች')}
+                </p>
+                <InspectionTextList
+                  items={
+                    inspectionLanguage === 'am'
+                      ? selectedInspection.electricalConnectionsAm
+                      : selectedInspection.electricalConnections
+                  }
+                  testId="inspection-electrical"
+                />
+              </div>
+              <div>
+                <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                  {inspectionPick('Common symptoms', 'የተለመዱ ምልክቶች')}
+                </p>
+                <InspectionTextList
+                  items={
+                    inspectionLanguage === 'am'
+                      ? selectedInspection.commonSymptomsAm
+                      : selectedInspection.commonSymptoms
+                  }
+                  testId="inspection-symptoms"
+                />
+              </div>
+              <div>
+                <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                  {inspectionPick('Possible causes', 'ሊሆኑ የሚችሉ መንስኤዎች')}
+                </p>
+                <InspectionTextList
+                  items={
+                    inspectionLanguage === 'am'
+                      ? selectedInspection.possibleCausesAm
+                      : selectedInspection.possibleCauses
+                  }
+                  testId="inspection-causes"
+                />
+              </div>
+              <div>
+                <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                  {inspectionPick('Diagnostic procedure', 'የምርመራ ሂደት')}
+                </p>
+                <InspectionTextList
+                  items={
+                    inspectionLanguage === 'am'
+                      ? selectedInspection.diagnosticProcedureAm
+                      : selectedInspection.diagnosticProcedure
+                  }
+                  testId="inspection-diagnostic"
+                />
+              </div>
+              <div>
+                <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                  {inspectionPick('Repair procedure', 'የጥገና ሂደት')}
+                </p>
+                <InspectionTextList
+                  items={
+                    inspectionLanguage === 'am'
+                      ? selectedInspection.repairProcedureAm
+                      : selectedInspection.repairProcedure
+                  }
+                  testId="inspection-repair"
+                />
+              </div>
+              <div>
+                <p className="text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                  {inspectionPick('Safety precautions', 'የደህንነት ጥንቃቄዎች')}
+                </p>
+                <InspectionTextList
+                  items={
+                    inspectionLanguage === 'am'
+                      ? selectedInspection.safetyPrecautionsAm
+                      : selectedInspection.safetyPrecautions
+                  }
+                  testId="inspection-safety"
+                />
+              </div>
+            </div>
           )}
         </div>
       ) : (
@@ -1222,11 +1666,53 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
       </div>
     </div>
   );
+  const selectMeterMode = (nextMode: MeterMode): void => {
+    setMeterMode(nextMode);
+    setActiveProbe(null);
+    setProbeMessage(null);
+
+    if (nextMode === 'ac_voltage') {
+      const validPair =
+        (redProbe === 'alternatorBPlus' &&
+          (blackProbe === 'batteryNegative' || blackProbe === 'alternatorCase')) ||
+        (blackProbe === 'alternatorBPlus' &&
+          (redProbe === 'batteryNegative' || redProbe === 'alternatorCase'));
+      if (!validPair) {
+        setRedProbe('alternatorBPlus');
+        setBlackProbe('batteryNegative');
+      }
+    }
+  };
+
   const renderMultimeterPanel = (): React.ReactNode => {
     const compactLabel = (partId: WorkshopPartId | null): string => {
       if (!partId) return 'Not placed';
       return (getWorkshopPart(partId)?.label ?? partId).replace(/\s*\(.*\)$/, '');
     };
+    const meterModes: MeterMode[] = [
+      'dc_voltage',
+      'voltage_drop',
+      'ac_voltage',
+      'diode',
+      'resistance',
+      'continuity',
+    ];
+    const meterTone =
+      meter.error || meter.status === 'high_ripple' || meter.status === 'shorted'
+        ? 'red'
+        : meter.status === 'open' ||
+            meter.status === 'no_output' ||
+            meter.status === 'energized_warning' ||
+            meter.status === 'unsupported'
+          ? 'amber'
+          : meter.status === 'normal' || meter.status === 'reverse_blocking'
+            ? 'green'
+            : 'cyan';
+    const meterStatus = meter.error
+      ? 'Check setup'
+      : meter.status
+        ? meter.status.replace(/_/g, ' ')
+        : 'Ready';
 
     return (
       <div className="rounded-2xl border border-white/10 bg-[#0b1520] p-4">
@@ -1234,17 +1720,16 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
           <h2 className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
             Multimeter
           </h2>
-          <Pill tone={meter.error ? 'amber' : 'cyan'}>
-            {meter.error ? 'Check setup' : 'Ready'}
-          </Pill>
+          <Pill tone={meterTone}>{meterStatus}</Pill>
         </div>
 
-        <div className="mt-3 grid grid-cols-4 gap-1">
-          {(['dc_voltage', 'voltage_drop', 'resistance', 'continuity'] as MeterMode[]).map((nextMode) => (
+        <div className="mt-3 grid grid-cols-3 gap-1">
+          {meterModes.map((nextMode) => (
             <button
               key={nextMode}
               type="button"
-              onClick={() => setMeterMode(nextMode)}
+              onClick={() => selectMeterMode(nextMode)}
+              aria-pressed={meterMode === nextMode}
               className={`rounded-lg border px-1 py-2 text-[9px] font-bold ${
                 meterMode === nextMode
                   ? 'border-emerald-400/40 bg-emerald-400/10 text-emerald-200'
@@ -1255,9 +1740,13 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
                 ? 'DC V'
                 : nextMode === 'voltage_drop'
                   ? 'Drop mV'
-                  : nextMode === 'resistance'
-                    ? 'Resistance'
-                    : 'Continuity'}
+                  : nextMode === 'ac_voltage'
+                    ? 'AC V'
+                    : nextMode === 'diode'
+                      ? 'Diode'
+                      : nextMode === 'resistance'
+                        ? 'Ohms'
+                        : 'Continuity'}
             </button>
           ))}
         </div>
@@ -1265,18 +1754,18 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
         <div className="mt-3 rounded-xl border border-emerald-400/20 bg-black p-3 text-center">
           <div className="font-mono text-3xl font-bold text-emerald-300">{meter.display}</div>
           <div className="mt-0.5 text-[9px] uppercase tracking-widest text-slate-500">
-            {meter.mode === 'dc_voltage'
-              ? 'DC voltage'
-              : meter.mode === 'voltage_drop'
-                ? 'Voltage drop'
-                : meter.mode === 'resistance'
-                  ? 'Resistance'
-                  : 'Continuity'}
+            {METER_MODE_LABELS[meter.mode]}
           </div>
         </div>
         <p className="mt-2 text-[10px] leading-relaxed text-slate-400">
-          {interpretMeter(meter, keyState)}
+          {interpretMeter(meter, keyState, langCode)}
         </p>
+        {(meter.mode === 'ac_voltage' || meter.mode === 'diode') &&
+          (langCode === 'am' ? meter.explanationEn : meter.explanationAm) && (
+            <p className="mt-1 text-[10px] leading-relaxed text-cyan-100/80">
+              {langCode === 'am' ? meter.explanationEn : meter.explanationAm}
+            </p>
+          )}
 
         <div className="mt-3 grid grid-cols-2 gap-2">
           <button
@@ -1355,8 +1844,18 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
         </button>
 
         <p className="mt-2 text-[9px] leading-relaxed text-slate-500">
-          Readings come from the verified circuit engine. Resistance and continuity are only
-          available with the ignition OFF.
+          Readings are simulated from the circuit engine, not real hardware measurements.
+          Resistance and continuity require the ignition OFF; AC ripple requires the engine
+          RUNNING. AC V expects red on ALT_BPLUS and black on BAT_NEG. Diode testing is
+          unsupported because internal rectifier diode junctions are not modelled; no diode
+          reading is fabricated.
+        </p>
+        <p className="mt-1 text-[9px] leading-relaxed text-slate-500" lang="am">
+          ንባቦቹ ከወረዳው ሞዴል የተሰሉ ማስመሰያዎች እንጂ እውነተኛ የሃርድዌር መለኪያዎች አይደሉም።
+          የመቋቋምና የቀጣይነት ሙከራዎች ቁልፉ OFF ሲሆን ይደረጋሉ፤ የAC ripple ሙከራ
+          ደግሞ ሞተሩ RUNNING ሲሆን ይደረጋል። በAC V ላይ Red probe በALT_BPLUS፣
+          Black probe በBAT_NEG ላይ ያድርጉ። የዳዮድ ፍተሻ አይደገፍም፤ የውስጥ ሬክቲፋየር
+          ዳዮድ መገናኛዎች በሞዴሉ ውስጥ ስላልተካተቱ የዳዮድ ንባብ አይፈጠርም።
         </p>
       </div>
     );

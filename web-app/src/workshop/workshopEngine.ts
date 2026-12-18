@@ -1,5 +1,7 @@
 import {
-  readContinuity,
+  readAcVoltage,
+
+  readDiodeTest,
   readResistance,
   readVoltage,
   type KeyState,
@@ -61,7 +63,13 @@ export function measureDcVoltage(
   });
 }
 
-export type MeterMode = 'dc_voltage' | 'voltage_drop' | 'resistance' | 'continuity';
+export type MeterMode =
+  | 'dc_voltage'
+  | 'voltage_drop'
+  | 'resistance'
+  | 'continuity'
+  | 'ac_voltage'
+  | 'diode';
 
 export interface VoltageDropSpec {
   limitMv: number;
@@ -78,6 +86,10 @@ export interface MeterReading {
   blackNode: NodeId | null;
   /** Present in voltage-drop mode: the applicable limit and whether it is a ground path. */
   voltageDrop?: VoltageDropSpec & { inSpec: boolean };
+  /** Present in AC ripple and diode modes: model status and bilingual explanation. */
+  status?: string;
+  explanationEn?: string;
+  explanationAm?: string;
 }
 
 /**
@@ -119,7 +131,14 @@ export function measureMeter(args: {
       mode: args.mode,
       value: null,
       display: '----',
-      unit: args.mode === 'dc_voltage' ? 'V' : args.mode === 'resistance' ? 'Ω' : '',
+      unit:
+        args.mode === 'dc_voltage' || args.mode === 'voltage_drop' || args.mode === 'diode'
+          ? 'V'
+          : args.mode === 'ac_voltage'
+            ? 'V AC'
+            : args.mode === 'resistance'
+              ? 'Ω'
+              : '',
       error: 'Place both probes on electrical test points.',
       redNode,
       blackNode,
@@ -156,6 +175,48 @@ export function measureMeter(args: {
     };
   }
 
+  if (args.mode === 'ac_voltage') {
+    const result = readAcVoltage(args.scenario, args.keyState, redNode, blackNode);
+    return {
+      mode: args.mode,
+      value: result.acRippleV,
+      display: `${result.acRippleV.toFixed(2)} V AC`,
+      unit: 'V AC',
+      error: null,
+      redNode,
+      blackNode,
+      status: result.status,
+      explanationEn: result.explanationEn,
+      explanationAm: result.explanationAm,
+    };
+  }
+
+  if (args.mode === 'diode') {
+    const result = readDiodeTest(args.scenario, args.keyState, redNode, blackNode);
+    const numeric = typeof result.forwardDropV === 'number' ? result.forwardDropV : null;
+    const display =
+      numeric !== null
+        ? `${numeric.toFixed(2)} V`
+        : result.forwardDropV === 'OL'
+          ? 'OL'
+          : '----';
+    return {
+      mode: args.mode,
+      value: numeric,
+      display,
+      unit: 'V',
+      error:
+        result.status === 'energized_warning'
+          ? 'Turn the ignition OFF before testing a diode.'
+          : null,
+      redNode,
+      blackNode,
+      status: result.status,
+      explanationEn: result.explanationEn,
+      explanationAm: result.explanationAm,
+    };
+  }
+
   // Resistance and continuity are only safe with the circuit de-energised.
   if (args.keyState !== 'off') {
     return {
@@ -182,11 +243,17 @@ export function measureMeter(args: {
     };
   }
 
-  const beep = readContinuity(args.scenario, redNode, blackNode);
+  const resistance = readResistance(args.scenario, redNode, blackNode);
+  const continuity: boolean | null = !Number.isFinite(resistance)
+    ? false
+    : resistance >= 999
+      ? null
+      : resistance < 2;
+
   return {
     mode: args.mode,
-    value: beep,
-    display: beep ? 'BEEP' : 'OPEN',
+    value: continuity,
+    display: continuity === true ? 'BEEP' : continuity === false ? 'OPEN' : '----',
     unit: '',
     error: null,
     redNode,

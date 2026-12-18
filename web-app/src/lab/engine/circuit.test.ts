@@ -3,6 +3,10 @@ import {
   getScenario,
   solveCircuit,
   readVoltage,
+  readAcVoltage,
+  readDiodeTest,
+  readResistance,
+  readContinuity,
   validateReading,
   SCENARIO_KEYS,
   NODES,
@@ -19,8 +23,8 @@ const near = (actual: number, expected: number, tol = TOL) =>
   expect(Math.abs(actual - expected)).toBeLessThanOrEqual(tol);
 
 describe('scenarios', () => {
-  it('lists all eleven scenarios and returns a copy', () => {
-    expect(SCENARIO_KEYS).toHaveLength(11);
+  it('lists all twelve scenarios and returns a copy', () => {
+    expect(SCENARIO_KEYS).toHaveLength(12);
     const a = getScenario('healthy');
     a.emf = 99;
     expect(getScenario('healthy').emf).toBe(12.6);
@@ -139,6 +143,75 @@ describe('meter behaviour', () => {
         for (const n of NODES) expect(Number.isFinite(voltages[n])).toBe(true);
       }
     }
+  });
+});
+
+describe('AC ripple model', () => {
+  it('healthy alternator has normal AC ripple and DC charging voltage', () => {
+    const s = getScenario('healthy');
+    const ripple = readAcVoltage(s, 'running', 'ALT_BPLUS', 'BAT_NEG');
+    expect(ripple.status).toBe('normal');
+    near(ripple.acRippleV, 0.12, 1e-9);
+    near(readVoltage(s, 'running', 'BAT_POS', 'BAT_NEG'), 14.18);
+  });
+
+  it('overcharging alternator keeps normal AC ripple because ripple is independent of regulator voltage', () => {
+    const s = getScenario('alternatorOvercharging');
+    const ripple = readAcVoltage(s, 'running', 'ALT_BPLUS', 'BAT_NEG');
+    expect(ripple.status).toBe('normal');
+    near(ripple.acRippleV, 0.12, 1e-9);
+    expect(readVoltage(s, 'running', 'BAT_POS', 'BAT_NEG')).toBeGreaterThan(15);
+  });
+
+  it('explicit rectifier ripple fault produces high AC ripple with normal DC regulation', () => {
+    const s = getScenario('alternatorRectifierFault');
+    const ripple = readAcVoltage(s, 'running', 'ALT_BPLUS', 'BAT_NEG');
+    expect(ripple.status).toBe('high_ripple');
+    expect(ripple.acRippleV).toBeGreaterThan(0.5);
+    near(readVoltage(s, 'running', 'BAT_POS', 'BAT_NEG'), 14.18);
+  });
+
+  it('uses alternatorRippleV rather than inferring from alternatorVoltage', () => {
+    const explicitFault = { ...getScenario('healthy'), alternatorRippleV: 1.1 };
+    expect(readAcVoltage(explicitFault, 'running', 'ALT_BPLUS', 'BAT_NEG').status).toBe('high_ripple');
+
+    const explicitNormal = {
+      ...getScenario('alternatorOvercharging'),
+      alternatorVoltage: 15.5,
+      alternatorRippleV: 0.12,
+    };
+    const ripple = readAcVoltage(explicitNormal, 'running', 'ALT_BPLUS', 'BAT_NEG');
+    expect(ripple.status).toBe('normal');
+    near(ripple.acRippleV, 0.12, 1e-9);
+  });
+});
+
+describe('fuse continuity and diode test support', () => {
+  it('intact fuse has near-zero resistance and continuity', () => {
+    const s = getScenario('healthy');
+    expect(readResistance(s, 'FUSE_IN', 'FUSE_OUT')).toBeLessThan(0.01);
+    expect(readContinuity(s, 'FUSE_IN', 'FUSE_OUT')).toBe(true);
+  });
+
+  it('open fuse has OL resistance and no continuity', () => {
+    const s = getScenario('openFuse');
+    expect(readResistance(s, 'FUSE_IN', 'FUSE_OUT')).toBe(Infinity);
+    expect(readContinuity(s, 'FUSE_IN', 'FUSE_OUT')).toBe(false);
+  });
+
+  it('does not fabricate a diode drop for external alternator or fuse test points', () => {
+    const altPair = readDiodeTest(getScenario('healthy'), 'off', 'ALT_BPLUS', 'BAT_POS');
+    expect(altPair.status).toBe('unsupported');
+    expect(altPair.forwardDropV).toBeNull();
+
+    const fusePair = readDiodeTest(getScenario('healthy'), 'off', 'FUSE_IN', 'FUSE_OUT');
+    expect(fusePair.status).toBe('unsupported');
+    expect(fusePair.forwardDropV).toBeNull();
+  });
+
+  it('still warns when a diode test is attempted with the ignition on', () => {
+    const res = readDiodeTest(getScenario('healthy'), 'running', 'ALT_BPLUS', 'BAT_POS');
+    expect(res.status).toBe('energized_warning');
   });
 });
 
