@@ -1,0 +1,152 @@
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, options?: { defaultValue?: string }) => options?.defaultValue ?? key,
+    i18n: { language: 'en' },
+  }),
+}));
+
+vi.mock('../contexts/AuthContext', () => ({
+  useAuth: () => ({
+    user: null,
+    profile: null,
+    loading: false,
+    isAuthenticated: false,
+    signOut: vi.fn(),
+    refreshUser: vi.fn(),
+  }),
+}));
+
+vi.mock('../pages/LabEngine', () => ({
+  LabEngine: () => <div data-testid="fallback-lab" />,
+}));
+
+vi.mock('./WorkshopScene', async () => {
+  const React = await import('react');
+  return {
+    default: (props: {
+      exploded?: boolean;
+      hiddenParts?: Set<string>;
+      resetCameraTrigger?: number;
+      selectedPart?: string | null;
+    }) =>
+      React.createElement('div', {
+        'data-testid': 'mock-scene',
+        'data-exploded': String(Boolean(props.exploded)),
+        'data-hidden': Array.from(props.hiddenParts ?? []).join(','),
+        'data-reset': String(props.resetCameraTrigger ?? 0),
+        'data-selected': props.selectedPart ?? '',
+      }),
+  };
+});
+
+import { WorkshopPage } from './WorkshopPage';
+
+function renderPage(): void {
+  render(
+    <MemoryRouter>
+      <WorkshopPage forceWebGL />
+    </MemoryRouter>,
+  );
+}
+
+describe('3D scene controls UI', () => {
+  it('toggles exploded view, resets the camera and exposes active-mode indicators', async () => {
+    renderPage();
+    await screen.findByTestId('mock-scene');
+
+    expect(screen.getByTestId('mock-scene').getAttribute('data-exploded')).toBe('false');
+    fireEvent.click(screen.getByRole('button', { name: 'Explode' }));
+    expect(screen.getByTestId('mock-scene').getAttribute('data-exploded')).toBe('true');
+    expect(screen.getByText('Exploded ON')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Exploded: ON' }));
+    expect(screen.getByTestId('mock-scene').getAttribute('data-exploded')).toBe('false');
+
+    fireEvent.click(screen.getByRole('button', { name: /Reset camera/i }));
+    expect(screen.getByTestId('mock-scene').getAttribute('data-reset')).toBe('1');
+  });
+
+  it('toggles component visibility without mutating other controls and shows all again', async () => {
+    renderPage();
+    await screen.findByTestId('mock-scene');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hide 12 V battery' }));
+    expect(screen.getByTestId('mock-scene').getAttribute('data-hidden')).toBe('battery');
+    expect(screen.getByText('1 hidden')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Explode' }));
+    expect(screen.getByTestId('mock-scene').getAttribute('data-exploded')).toBe('true');
+    expect(screen.getByTestId('mock-scene').getAttribute('data-hidden')).toBe('battery');
+
+    fireEvent.click(screen.getByRole('button', { name: /Show all \(1\)/i }));
+    expect(screen.getByTestId('mock-scene').getAttribute('data-hidden')).toBe('');
+  });
+
+  it('selects AC and diode modes and shows unsupported diode test copy instead of a fabricated reading', async () => {
+    renderPage();
+    await screen.findByTestId('mock-scene');
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Multimeter' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'AC V' }));
+    expect(screen.getAllByText('0.00 V AC').length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Diagnostics' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Running' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Multimeter' })[0]);
+    expect(screen.getAllByText('0.12 V AC').length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Diode' }));
+    expect(screen.getByText(/Turn the ignition key OFF/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Diagnostics' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Off' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Multimeter' })[0]);
+    expect(screen.getAllByText(/Unsupported test/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/internal alternator rectifier diode junctions are not modelled/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText('0.54 V')).toBeNull();
+    expect(screen.queryByText('N/A')).toBeNull();
+  });
+
+  it('uses the CSS fullscreen fallback when native fullscreen is unavailable', async () => {
+    renderPage();
+    await screen.findByTestId('mock-scene');
+
+    const panel = screen.getByTestId('workshop-center-panel');
+    expect(panel.getAttribute('data-fullscreen')).toBe('false');
+    fireEvent.click(screen.getByTestId('fullscreen-toggle'));
+
+    await waitFor(() => {
+      expect(panel.getAttribute('data-fullscreen')).toBe('true');
+    });
+    expect(screen.getByTestId('fullscreen-toggle').textContent).toMatch(/Exit full/i);
+    expect(screen.getByText('Full screen ON')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('fullscreen-toggle'));
+    await waitFor(() => {
+      expect(panel.getAttribute('data-fullscreen')).toBe('false');
+    });
+  });
+
+  it('renders centralized component inspection data with an English/Amharic toggle', async () => {
+    renderPage();
+    await screen.findByTestId('mock-scene');
+
+    const inspection = screen.getByTestId('component-inspection');
+    expect(inspection.getAttribute('data-language')).toBe('en');
+    expect(screen.getByTestId('inspection-name').textContent).toMatch(/12V Lead-Acid Battery/i);
+    expect(screen.getByTestId('inspection-reference').textContent).toMatch(/General reference/i);
+    expect(screen.getByTestId('inspection-safety').textContent).toMatch(/Battery acid/i);
+
+    fireEvent.click(screen.getByRole('button', { name: 'አማርኛ' }));
+    expect(screen.getByTestId('component-inspection').getAttribute('data-language')).toBe('am');
+    expect(screen.getByTestId('inspection-reference').textContent).toMatch(/አጠቃላይ ማጣቀሻ/);
+    expect(screen.getByTestId('inspection-name').textContent).toMatch(/ባትሪ/);
+
+    fireEvent.click(screen.getByRole('button', { name: 'English' }));
+    expect(screen.getByTestId('inspection-reference').textContent).toMatch(/General reference/i);
+  });
+});

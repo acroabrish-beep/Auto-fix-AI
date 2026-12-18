@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import type { CameraView, WorkshopPartId } from './workshopData';
 import { pistonTravel, valveLift } from './engineKinematics';
+import { explodeOffset, explodedPosition, isPartVisible } from './sceneControls';
 
 export interface WorkshopSceneProps {
   selectedPart: WorkshopPartId | null;
@@ -18,6 +19,12 @@ export interface WorkshopSceneProps {
   engineRunning: boolean;
   /** Engine parts that have been removed/installed in the bay. */
   removedParts?: Set<WorkshopPartId>;
+  /** Separates selectable parts outward from the engine bay center. */
+  exploded?: boolean;
+  /** Parts temporarily hidden via visibility toggles. */
+  hiddenParts?: Set<WorkshopPartId>;
+  /** Increment to reset the camera to the active view preset. */
+  resetCameraTrigger?: number;
   onSelectPart: (part: WorkshopPartId) => void;
 }
 
@@ -41,6 +48,7 @@ interface SceneHandles {
   warningMaterial: THREE.MeshStandardMaterial | null;
   animationId: number;
   xray: boolean;
+  exploded: boolean;
   engineRunning: boolean;
   pistons: THREE.Mesh[];
   valves: THREE.Mesh[];
@@ -90,6 +98,9 @@ export default function WorkshopScene({
   warningOn,
   engineRunning,
   removedParts,
+  exploded = false,
+  hiddenParts,
+  resetCameraTrigger = 0,
   onSelectPart,
 }: WorkshopSceneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -698,6 +709,14 @@ export default function WorkshopScene({
     drainArea.position.set(0.95, 0.03, 0);
     car.add(drainArea);
 
+    // Capture every local position once, after the whole car is assembled.
+    // Exploded view must always be able to restore these exact values.
+    for (const meshes of partMeshes.values()) {
+      for (const mesh of meshes) {
+        mesh.userData.basePosition = mesh.position.clone();
+      }
+    }
+
     // ---------------------------------------------------------------- Markers
     const markerGeometry = new THREE.SphereGeometry(0.055, 12, 12);
     const redMarker = new THREE.Mesh(
@@ -859,6 +878,7 @@ export default function WorkshopScene({
       warningMaterial,
       animationId: 0,
       xray: false,
+      exploded: false,
       engineRunning: false,
       pistons: pistonMeshes,
       valves: valveMeshes,
@@ -890,13 +910,16 @@ export default function WorkshopScene({
       if (handles.engineRunning) {
         crankAngle += 0.09;
         const crankDeg = (crankAngle * 180) / Math.PI;
+        const pistonLift = handles.exploded ? explodeOffset('pistons').y : 0;
+        const valveLiftOffset = handles.exploded ? explodeOffset('valves').y : 0;
         handles.pistons.forEach((piston, index) => {
-          piston.position.y = 0.9 - pistonTravel(crankDeg, index) * 0.05;
+          piston.position.y = 0.9 - pistonTravel(crankDeg, index) * 0.05 + pistonLift;
         });
         handles.valves.forEach((valve, index) => {
           const cylinderIndex = Math.floor(index / 2);
           const kind = index % 2 === 0 ? 'intake' : 'exhaust';
-          valve.position.y = 0.945 - valveLift(crankDeg, cylinderIndex, kind) * 0.02;
+          valve.position.y =
+            0.945 - valveLift(crankDeg, cylinderIndex, kind) * 0.02 + valveLiftOffset;
         });
         handles.crankshaft.rotation.x = crankAngle;
       }
@@ -928,6 +951,7 @@ export default function WorkshopScene({
       });
 
       renderer.dispose();
+      renderer.forceContextLoss?.();
       if (canvas.parentNode === container) container.removeChild(canvas);
       sceneRef.current = null;
     };
@@ -972,17 +996,18 @@ export default function WorkshopScene({
 
     const applyMarker = (marker: THREE.Mesh, part: WorkshopPartId | null): void => {
       const anchor = part ? PART_ANCHORS[part] : undefined;
-      if (!anchor) {
+      if (!part || !anchor) {
         marker.visible = false;
         return;
       }
-      marker.position.set(anchor[0], anchor[1], anchor[2]);
+      const offset = exploded ? explodeOffset(part) : { x: 0, y: 0, z: 0 };
+      marker.position.set(anchor[0] + offset.x, anchor[1] + offset.y, anchor[2] + offset.z);
       marker.visible = true;
     };
 
     applyMarker(handles.markers.red, redProbe);
     applyMarker(handles.markers.black, blackProbe);
-  }, [redProbe, blackProbe]);
+  }, [redProbe, blackProbe, exploded]);
 
   useEffect(() => {
     if (sceneRef.current) sceneRef.current.hoodTarget = openHood ? 0.72 : 0;
@@ -1011,17 +1036,48 @@ export default function WorkshopScene({
   }, [xray]);
 
   useEffect(() => {
-    if (sceneRef.current) sceneRef.current.engineRunning = engineRunning;
-  }, [engineRunning]);
+    const handles = sceneRef.current;
+    if (!handles) return;
+    handles.exploded = exploded;
+    for (const [partId, meshes] of handles.partMeshes.entries()) {
+      for (const mesh of meshes) {
+        const base = mesh.userData.basePosition as THREE.Vector3 | undefined;
+        if (!base) continue;
+        const next = explodedPosition(
+          { x: base.x, y: base.y, z: base.z },
+          partId,
+          exploded,
+        );
+        mesh.position.set(next.x, next.y, next.z);
+      }
+    }
+  }, [exploded]);
 
   useEffect(() => {
     const handles = sceneRef.current;
     if (!handles) return;
-    for (const [partId, meshes] of handles.partMeshes) {
-      const hidden = removedParts?.has(partId) ?? false;
-      for (const mesh of meshes) mesh.visible = !hidden;
+    for (const [partId, meshes] of handles.partMeshes.entries()) {
+      const visible = isPartVisible(partId, removedParts, hiddenParts);
+      for (const mesh of meshes) {
+        mesh.visible = visible;
+      }
     }
-  }, [removedParts]);
+  }, [removedParts, hiddenParts]);
+
+  useEffect(() => {
+    if (!resetCameraTrigger) return;
+    const handles = sceneRef.current;
+    if (!handles) return;
+    const preset = VIEW_PRESETS[cameraView];
+    handles.target.set(...preset.target);
+    handles.camera.position.set(...preset.position);
+    handles.spherical.setFromVector3(handles.camera.position.clone().sub(handles.target));
+    handles.camera.lookAt(handles.target);
+  }, [resetCameraTrigger, cameraView]);
+
+  useEffect(() => {
+    if (sceneRef.current) sceneRef.current.engineRunning = engineRunning;
+  }, [engineRunning]);
 
   useEffect(() => {
     const handles = sceneRef.current;
