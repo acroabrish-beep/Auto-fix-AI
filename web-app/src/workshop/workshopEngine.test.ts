@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { getScenario } from '../lab/engine/circuit';
 import {
   attemptClearDtcs,
+  attemptEngineStart,
   batteryVoltage,
   measureDcVoltage,
   measureMeter,
@@ -286,6 +287,54 @@ describe('resistance and continuity measurement states', () => {
 
     expect(reading.value).toBe(999);
     expect(reading.display).toBe('999 Ω');
+  });
+});
+
+describe('engine starting system', () => {
+  it('starts a healthy car with a real starter current', () => {
+    const attempt = attemptEngineStart(getScenario('healthy'));
+    expect(attempt.outcome).toBe('started');
+    expect(attempt.starterCurrentA).toBeGreaterThan(150);
+    expect(attempt.batteryUnderLoadV).toBeGreaterThan(9.6);
+    expect(attempt.starterVoltageV).toBeGreaterThan(9);
+    expect(attempt.dtcs).toEqual([]);
+  });
+
+  it('does not crank with an open main fuse', () => {
+    const attempt = attemptEngineStart(getScenario('openFuse'));
+    expect(attempt.outcome).toBe('no_crank');
+    expect(attempt.starterCurrentA).toBeLessThan(1);
+    expect(attempt.dtcs).toContain('P0620');
+  });
+
+  it('slow-cranks but will not start on a weak or discharged battery', () => {
+    expect(attemptEngineStart(getScenario('weakBattery')).outcome).toBe('slow_crank');
+    expect(attemptEngineStart(getScenario('dischargedBattery')).outcome).toBe('slow_crank');
+  });
+
+  it('slow-cranks with a bad ground or corroded terminal', () => {
+    expect(attemptEngineStart(getScenario('badGround')).outcome).toBe('slow_crank');
+    expect(attemptEngineStart(getScenario('highResistanceTerminal')).outcome).toBe('slow_crank');
+  });
+
+  it('still starts with a dead alternator but keeps the warning', () => {
+    const attempt = attemptEngineStart(getScenario('badAlternator'));
+    expect(attempt.outcome).toBe('started_with_warning');
+    expect(attempt.starterCurrentA).toBeGreaterThan(150);
+  });
+
+  it('warns when the alternator is overcharging', () => {
+    expect(attemptEngineStart(getScenario('alternatorOvercharging')).outcome).toBe(
+      'started_with_warning'
+    );
+  });
+
+  it('returns bilingual feedback for every outcome', () => {
+    for (const key of ['healthy', 'openFuse', 'weakBattery', 'badAlternator'] as const) {
+      const attempt = attemptEngineStart(getScenario(key));
+      expect(attempt.message.length).toBeGreaterThan(10);
+      expect(attempt.messageAm.length).toBeGreaterThan(10);
+    }
   });
 });
 

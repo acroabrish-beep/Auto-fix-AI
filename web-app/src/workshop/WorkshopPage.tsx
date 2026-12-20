@@ -64,12 +64,14 @@ import {
 import {
   ELECTRICAL_TEST_POINTS,
   attemptClearDtcs,
+  attemptEngineStart,
   batteryVoltage,
   measureMeter,
   nodeForPart,
   shouldShowBatteryWarning,
   type MeterMode,
   type MeterReading,
+  type StartAttempt,
 } from './workshopEngine';
 import { ANATOMY_GROUPS, pickAnatomyText } from './anatomy';
 import { getComponentInspection } from './componentInspectionData';
@@ -326,6 +328,7 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
 
   const [scenarioKey, setScenarioKey] = useState<ScenarioKey>('healthy');
   const [keyState, setKeyState] = useState<KeyState>('off');
+  const [startFeedback, setStartFeedback] = useState<StartAttempt | null>(null);
   const [scanResult, setScanResult] = useState<string[] | null>(null);
   const [clearMessage, setClearMessage] = useState<string | null>(null);
 
@@ -1543,7 +1546,20 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
           <button
             key={state}
             type="button"
-            onClick={() => setKeyState(state)}
+            onClick={() => {
+              if (state === 'cranking') {
+                const attempt = attemptEngineStart(scenario);
+                setStartFeedback(attempt);
+                setKeyState(
+                  attempt.outcome === 'started' || attempt.outcome === 'started_with_warning'
+                    ? 'running'
+                    : 'off',
+                );
+                return;
+              }
+              setStartFeedback(null);
+              setKeyState(state);
+            }}
             className={`rounded-lg border px-1 py-2 text-[9px] font-bold ${
               keyState === state
                 ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-200'
@@ -1554,6 +1570,30 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
           </button>
         ))}
       </div>
+
+      {startFeedback && (
+        <div
+          className={`mt-2 rounded-lg border p-2 text-[10px] leading-relaxed ${
+            startFeedback.outcome === 'started'
+              ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200'
+              : startFeedback.outcome === 'started_with_warning'
+                ? 'border-amber-400/30 bg-amber-400/10 text-amber-200'
+                : 'border-red-400/30 bg-red-400/10 text-red-200'
+          }`}
+          role="status"
+        >
+          <p className="font-bold uppercase tracking-wide">
+            {startFeedback.outcome.replace(/_/g, ' ')}
+          </p>
+          <p className="mt-0.5">
+            {langCode === 'am' ? startFeedback.messageAm : startFeedback.message}
+          </p>
+          <p className="mt-0.5 font-mono text-[9px] opacity-80">
+            {startFeedback.batteryUnderLoadV.toFixed(2)} V · {startFeedback.starterCurrentA.toFixed(0)} A ·{' '}
+            {startFeedback.dtcs.length > 0 ? startFeedback.dtcs.join(', ') : 'no DTCs'}
+          </p>
+        </div>
+      )}
 
       <div className="mt-3 rounded-xl border border-white/10 bg-[#070d14] p-3">
         <div className="flex items-center justify-between text-[9px] font-bold uppercase tracking-widest text-slate-500">

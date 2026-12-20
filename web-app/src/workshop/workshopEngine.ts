@@ -1,9 +1,11 @@
 import {
+  CHARGING_MAX_V,
+  MIN_CRANKING_VOLTAGE_V,
   readAcVoltage,
-
   readDiodeTest,
   readResistance,
   readVoltage,
+  solveCircuit,
   type KeyState,
   type NodeId,
   type Scenario,
@@ -258,6 +260,68 @@ export function measureMeter(args: {
     error: null,
     redNode,
     blackNode,
+  };
+}
+
+export type StartOutcome =
+  | 'started'
+  | 'started_with_warning'
+  | 'no_crank'
+  | 'slow_crank';
+
+export interface StartAttempt {
+  outcome: StartOutcome;
+  batteryUnderLoadV: number;
+  starterCurrentA: number;
+  starterVoltageV: number;
+  dtcs: string[];
+  message: string;
+  messageAm: string;
+}
+
+/**
+ * Physically attempts to start the car using the verified circuit engine.
+ * The starter must draw current AND receive enough voltage; a blown fuse or
+ * severed cable gives no crank, while a weak battery or resistive ground
+ * gives a slow crank that will not start.
+ */
+export function attemptEngineStart(scenario: Scenario): StartAttempt {
+  const crank = solveCircuit(scenario, 'cranking');
+  const batteryUnderLoadV = crank.voltages.BAT_POS;
+  const starterCurrentA = crank.currentA;
+  const starterVoltageV = crank.starterVoltageV;
+  const dtcs = [...scenario.dtcs];
+  const base = { batteryUnderLoadV, starterCurrentA, starterVoltageV, dtcs };
+
+  if (scenario.fuseOpen || starterCurrentA < 20) {
+    return {
+      ...base,
+      outcome: 'no_crank',
+      message: `No crank. The starter draws only ${starterCurrentA.toFixed(1)} A at ${batteryUnderLoadV.toFixed(2)} V. Check the main fuse, positive cable and battery connections.`,
+      messageAm: `ሞተሩ አልሽከረከረም። ስታርተሩ ${batteryUnderLoadV.toFixed(2)}V ላይ ${starterCurrentA.toFixed(1)}A ብቻ ወስዷል። ዋናውን ፊውዝ፣ አዎንታዊ ገመድና የባትሪ ግንኙነቶች ያረጋግጡ።`,
+    };
+  }
+
+  if (batteryUnderLoadV < MIN_CRANKING_VOLTAGE_V || starterVoltageV < 9) {
+    return {
+      ...base,
+      outcome: 'slow_crank',
+      message: `Slow crank / no start: ${batteryUnderLoadV.toFixed(2)} V at the battery and ${starterVoltageV.toFixed(2)} V at the starter while drawing ${starterCurrentA.toFixed(0)} A. Inspect battery charge, cable drops and grounds.`,
+      messageAm: `ዝግ ማሽከርከር / አልነሳም፦ ባትሪ ${batteryUnderLoadV.toFixed(2)}V፣ ስታርተር ${starterVoltageV.toFixed(2)}V፣ ጅረት ${starterCurrentA.toFixed(0)}A። የባትሪ ቻርጅ፣ የገመድ ቮልቴጅ መቀነስና መሬቶችን ይመርምሩ።`,
+    };
+  }
+
+  const chargingWarning =
+    !scenario.alternatorOk || (scenario.alternatorVoltage ?? 0) > CHARGING_MAX_V;
+  return {
+    ...base,
+    outcome: chargingWarning ? 'started_with_warning' : 'started',
+    message: chargingWarning
+      ? `Engine started (${starterCurrentA.toFixed(0)} A crank), but the charging system warning remains. Test the alternator output.`
+      : `Engine started cleanly (${starterCurrentA.toFixed(0)} A crank, ${batteryUnderLoadV.toFixed(2)} V under load).`,
+    messageAm: chargingWarning
+      ? `ሞተሩ ነሳ (${starterCurrentA.toFixed(0)}A)፣ ግን የቻርጅ ማስጠንቀቂያው አልጠፋም። የአልተርኔተር ውጤትን ይመርምሩ።`
+      : `ሞተሩ በጥሩ ሁኔታ ነሳ (${starterCurrentA.toFixed(0)}A፣ በጫና ስር ${batteryUnderLoadV.toFixed(2)}V)።`,
   };
 }
 
