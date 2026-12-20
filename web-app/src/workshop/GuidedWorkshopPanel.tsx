@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   CircleDot,
   Gauge,
+  Lightbulb,
   Loader2,
   Mic,
   MicOff,
@@ -42,8 +43,9 @@ import {
   speakWorkshopText,
   voiceLangFor,
 } from './workshopVoice';
+import { LightingBenchPanel } from './LightingBenchPanel';
 
-type GuidedTab = 'tour' | 'checkpoints' | 'tutor';
+type GuidedTab = 'tour' | 'checkpoints' | 'tutor' | 'lighting';
 
 interface GuidedWorkshopPanelProps {
   scenario: Scenario;
@@ -202,11 +204,12 @@ export function GuidedWorkshopPanel({
         </span>
       </div>
 
-      <div className="mt-2 grid grid-cols-3 gap-1 rounded-xl border border-white/10 bg-black/30 p-1">
+      <div className="mt-2 grid grid-cols-4 gap-1 rounded-xl border border-white/10 bg-black/30 p-1">
         {([
           { id: 'tour', label: L(language, 'Tour', 'ጉብኝት'), icon: <BookOpen className="h-3.5 w-3.5" /> },
           { id: 'checkpoints', label: L(language, 'Checks', 'ማረጋገጫ'), icon: <Gauge className="h-3.5 w-3.5" /> },
           { id: 'tutor', label: L(language, 'AI tutor', 'AI አሰልጣኝ'), icon: <Bot className="h-3.5 w-3.5" /> },
+          { id: 'lighting', label: L(language, 'Lighting', 'መብራት'), icon: <Lightbulb className="h-3.5 w-3.5" /> },
         ] as Array<{ id: GuidedTab; label: string; icon: React.ReactNode }>).map((item) => (
           <button
             key={item.id}
@@ -499,6 +502,8 @@ export function GuidedWorkshopPanel({
           )}
         </div>
       )}
+
+      {tab === 'lighting' && <LightingBenchPanel language={language} />}
     </div>
   );
 }

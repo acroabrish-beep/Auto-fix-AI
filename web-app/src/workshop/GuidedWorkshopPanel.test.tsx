@@ -76,6 +76,14 @@ describe('GuidedWorkshopPanel', () => {
     expect(baseProps.onSetupCheckpoint).toHaveBeenCalled();
   });
 
+  it('opens the headlamp circuit bench', () => {
+    render(<GuidedWorkshopPanel {...baseProps} />);
+    fireEvent.click(screen.getByText('Lighting'));
+    expect(screen.getByTestId('lighting-bench')).toBeTruthy();
+    expect(screen.getByText('Headlamp circuit bench')).toBeTruthy();
+    expect(screen.getByText('Your diagnosis')).toBeTruthy();
+  });
+
   it('shows the grounded tutor context', () => {
     render(<GuidedWorkshopPanel {...baseProps} />);
     fireEvent.click(screen.getByText('AI tutor'));
