@@ -78,12 +78,29 @@ import { getComponentInspection } from './componentInspectionData';
 import { GuidedWorkshopPanel } from './GuidedWorkshopPanel';
 import {
   attemptOilChangeAction,
+  clearOilChangeState,
   createOilChangeState,
+  loadOilChangeState,
   oilChangePassed,
   oilChangeProgress,
   oilChangeScore,
+  saveOilChangeState,
+  type OilChangeState,
   type TaskFeedback,
 } from './oilChange';
+import {
+  VITZ_FAULTS,
+  VITZ_SPECS,
+  computeVitzTelemetry,
+  vitzFaultLabel,
+  type VitzFaultId,
+} from './vitz/vitzData';
+import {
+  addStoredFaultCode,
+  clearObdBlockedReason,
+  clearSimulatedObdCodes,
+  scanSimulatedObd,
+} from './vitz/obdDiagnostics';
 import {
   createInspectionState,
   inspectPart,
@@ -122,6 +139,7 @@ const MODES: Array<{ id: WorkshopMode; label: string; icon: React.ReactNode }> =
 
 const TOOL_ICON: Record<WorkshopToolId, React.ReactNode> = {
   jack: <Wrench className="h-4 w-4" />,
+  jackStand: <ShieldCheck className="h-4 w-4" />,
   drainPan: <Droplets className="h-4 w-4" />,
   wrench: <Wrench className="h-4 w-4" />,
   filterWrench: <Filter className="h-4 w-4" />,
@@ -168,7 +186,13 @@ function ProgressBar({ value, className = '' }: { value: number; className?: str
   );
 }
 
-function FeedbackBox({ feedback }: { feedback: TaskFeedback | null }): React.ReactElement | null {
+function FeedbackBox({
+  feedback,
+  language = 'en',
+}: {
+  feedback: TaskFeedback | null;
+  language?: 'en' | 'am';
+}): React.ReactElement | null {
   if (!feedback) return null;
   const tone =
     feedback.type === 'success'
@@ -176,7 +200,12 @@ function FeedbackBox({ feedback }: { feedback: TaskFeedback | null }): React.Rea
       : feedback.type === 'error'
         ? 'border-red-400/30 bg-red-400/10 text-red-100'
         : 'border-white/10 bg-white/5 text-slate-200';
-  return <div className={`rounded-lg border p-2 text-[11px] leading-relaxed ${tone}`}>{feedback.message}</div>;
+  const message = language === 'am' && feedback.messageAm ? feedback.messageAm : feedback.message;
+  return (
+    <div className={`rounded-lg border p-2 text-[11px] leading-relaxed ${tone}`} role="status">
+      {message}
+    </div>
+  );
 }
 
 function systemLabel(systemId: WorkshopSystemId): string {
@@ -330,7 +359,17 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
   const [keyState, setKeyState] = useState<KeyState>('off');
   const [startFeedback, setStartFeedback] = useState<StartAttempt | null>(null);
   const [scanResult, setScanResult] = useState<string[] | null>(null);
-  const [clearMessage, setClearMessage] = useState<string | null>(null);
+  const [scanMessage, setScanMessage] = useState<{
+    tone: 'ok' | 'error' | 'info';
+    en: string;
+    am: string;
+  } | null>(null);
+  const [vitzFault, setVitzFault] = useState<VitzFaultId>('healthy');
+  const [throttlePct, setThrottlePct] = useState(0);
+  const [simSeconds, setSimSeconds] = useState(120);
+  const [storedCodes, setStoredCodes] = useState<string[]>([]);
+  const [headlightsOn, setHeadlightsOn] = useState(false);
+  const [hazardOn, setHazardOn] = useState(false);
 
   const [meterMode, setMeterMode] = useState<MeterMode>('dc_voltage');
   const [activeProbe, setActiveProbe] = useState<'red' | 'black' | null>(null);
@@ -339,10 +378,13 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
   const [probeMessage, setProbeMessage] = useState<string | null>(null);
 
   const [selectedTool, setSelectedTool] = useState<WorkshopToolId | null>(null);
-  const [oilState, setOilState] = useState(() => createOilChangeState());
+  const [oilState, setOilState] = useState<OilChangeState>(
+    () => loadOilChangeState() ?? createOilChangeState(),
+  );
   const [inspectionState, setInspectionState] = useState(() => createInspectionState());
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
-  const savedOilRef = useRef(false);
+  const oilViewStepRef = useRef<string | null>(null);
+  const savedOilRef = useRef(oilState.completed);
   const savedInspectionRef = useRef(false);
 
   const simulationNote = t('lab.simulation_notice', {
@@ -356,6 +398,33 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
     () => shouldShowBatteryWarning(scenario, keyState, battery),
     [scenario, keyState, battery],
   );
+  const vitzTelemetry = useMemo(
+    () =>
+      computeVitzTelemetry({
+        engineOn: keyState === 'running',
+        throttlePct,
+        fault: vitzFault,
+        secondsSinceStart: simSeconds,
+      }),
+    [keyState, throttlePct, vitzFault, simSeconds],
+  );
+  const vitzFaultName = vitzFaultLabel(vitzFault, langCode === 'am' ? 'am' : 'en');
+  const diagnosticsActive = mode === 'diagnostics';
+  const displayBatteryV = diagnosticsActive ? vitzTelemetry.batteryV : battery;
+  const displayBatteryWarning = diagnosticsActive
+    ? vitzTelemetry.warningLights.includes('battery') ||
+      vitzTelemetry.warningLights.includes('check_engine') ||
+      vitzTelemetry.warningLights.includes('coolant_temp')
+    : warningOn;
+  const sceneWarningOn = diagnosticsActive ? vitzTelemetry.warningLights.length > 0 : warningOn;
+  const clearBlockReason = clearObdBlockedReason({
+    keyState,
+    activeFault: vitzFault,
+    hasScanned: scanResult !== null,
+    storedCodes,
+  });
+  const showOilText = (en: string, am: string): string =>
+    inspectionLanguage === 'am' ? am : en;
   const meter = useMemo(
     () =>
       measureMeter({
@@ -404,6 +473,68 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
   useEffect(() => {
     setInspectionLanguage(langCode === 'am' ? 'am' : 'en');
   }, [langCode]);
+
+  useEffect(() => {
+    saveOilChangeState(oilState);
+  }, [oilState]);
+
+  // Guide the camera to the area relevant to the current oil-change step.
+  // Only runs when the step changes so the student remains free to orbit.
+  useEffect(() => {
+    if (mode !== 'oil') return;
+    if (oilState.completed) {
+      if (oilViewStepRef.current === 'completed') return;
+      oilViewStepRef.current = 'completed';
+      setCameraView('engine');
+      setOpenHood(true);
+      setXray(false);
+      setActiveSystem('engine');
+      return;
+    }
+    const currentId = OIL_CHANGE_STEPS[oilState.stepIndex]?.id ?? null;
+    if (!currentId || oilViewStepRef.current === currentId) return;
+    oilViewStepRef.current = currentId;
+    if (currentId === 'inspect') {
+      setCameraView('engine');
+      setOpenHood(false);
+      setXray(false);
+      setActiveSystem('engine');
+    } else if (
+      currentId === 'lift' ||
+      currentId === 'stands' ||
+      currentId === 'lower'
+    ) {
+      setCameraView('underbody');
+      setXray(true);
+      setOpenHood(false);
+      setActiveSystem('underbody');
+    } else if (
+      currentId === 'drain-pan' ||
+      currentId === 'remove-drain-plug' ||
+      currentId === 'drain-oil' ||
+      currentId === 'refit-drain-plug'
+    ) {
+      setCameraView('underbody');
+      setXray(true);
+      setOpenHood(false);
+      setActiveSystem('lubrication');
+    } else if (
+      currentId === 'remove-filter' ||
+      currentId === 'install-filter' ||
+      currentId === 'fill' ||
+      currentId === 'dipstick'
+    ) {
+      setCameraView('engine');
+      setOpenHood(true);
+      setXray(false);
+      setActiveSystem('lubrication');
+    } else if (currentId === 'start') {
+      setCameraView('interior');
+      setOpenHood(true);
+      setXray(false);
+      setActiveSystem('engine');
+    }
+  }, [mode, oilState.stepIndex, oilState.completed]);
 
   // Sync fullscreen state when the user exits with Esc or the browser refuses
   // a transition. Native fullscreen and the CSS fallback share one flag.
@@ -523,10 +654,11 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
   const changeMode = useCallback((next: WorkshopMode): void => {
     setMode(next);
     if (next === 'oil') {
-      setCameraView('underbody');
-      setXray(true);
+      oilViewStepRef.current = null;
+      setCameraView('engine');
+      setXray(false);
       setOpenHood(false);
-      setActiveSystem('underbody');
+      setActiveSystem('engine');
     } else if (next === 'inspect' || next === 'multimeter') {
       setCameraView('engine');
       setOpenHood(true);
@@ -534,6 +666,7 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
       setActiveSystem('electrical');
     } else if (next === 'diagnostics') {
       setCameraView('interior');
+      setOpenHood(false);
       setXray(false);
     } else if (next === 'guided') {
       setCameraView('engine');
@@ -572,7 +705,11 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
         if (!selectedTool) {
           setOilState((prev) => ({
             ...prev,
-            feedback: { type: 'info', message: 'Select a tool from the bottom tray first.' },
+            feedback: {
+              type: 'info',
+              message: 'Select a tool from the bottom tray first.',
+              messageAm: 'መጀመሪያ ከታችኛው የመሳሪያ ትሪ ውስጥ መሳሪያ ይምረጡ።',
+            },
           }));
           return;
         }
@@ -598,14 +735,9 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
     }
 
     const tool = getTool(toolId);
+    if (!tool || !tool.implemented) return;
     setSelectedTool(toolId);
     if (mode !== 'oil') changeMode('oil');
-    if (tool && !tool.usedInOilChange) {
-      setOilState((prev) => ({
-        ...prev,
-        feedback: { type: 'info', message: `${tool.label} is not used in this oil change.` },
-      }));
-    }
   };
 
   const placeProbe = (color: 'red' | 'black'): void => {
@@ -643,9 +775,19 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
   };
 
   const resetOil = (): void => {
+    clearOilChangeState();
+    oilViewStepRef.current = null;
     setOilState(createOilChangeState());
     setSelectedTool(null);
     setSaveMessage(null);
+    setCameraView('engine');
+    setOpenHood(false);
+    setXray(false);
+    setActiveSystem('engine');
+    if (keyState === 'running') {
+      setKeyState('off');
+      setStartFeedback(null);
+    }
     savedOilRef.current = false;
   };
 
@@ -658,18 +800,56 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
   const handleScenarioChange = (event: React.ChangeEvent<HTMLSelectElement>): void => {
     setScenarioKey(event.target.value as ScenarioKey);
     setScanResult(null);
-    setClearMessage(null);
+    setScanMessage(null);
+  };
+
+  const handleVitzFaultChange = (event: React.ChangeEvent<HTMLSelectElement>): void => {
+    const next = event.target.value as VitzFaultId;
+    setVitzFault(next);
+    setStartFeedback(null);
+    const definition = VITZ_FAULTS[next];
+    if (definition?.dtc) {
+      setStoredCodes((previous) => addStoredFaultCode(previous, next));
+    }
+    if (next === 'weak_battery') {
+      setScenarioKey('weakBattery');
+    } else if (scenarioKey === 'weakBattery' || scenarioKey === 'healthy') {
+      setScenarioKey('healthy');
+    }
+    setScanResult(null);
+    setScanMessage(null);
   };
 
   const runScan = (): void => {
-    setScanResult(scenario.dtcs);
-    setClearMessage(null);
+    const result = scanSimulatedObd(keyState, storedCodes);
+    if (result.ok) {
+      setScanResult(result.codes);
+    } else {
+      setScanResult(null);
+    }
+    setScanMessage({
+      tone: result.ok ? (result.codes.length > 0 ? 'info' : 'ok') : 'error',
+      en: result.message,
+      am: result.messageAm,
+    });
   };
 
   const clearDtcs = (): void => {
-    const result = attemptClearDtcs(scenario);
-    setClearMessage(result.message);
-    if (result.cleared) setScanResult([]);
+    const result = clearSimulatedObdCodes({
+      keyState,
+      activeFault: vitzFault,
+      hasScanned: scanResult !== null,
+      storedCodes,
+    });
+    setScanMessage({
+      tone: result.cleared ? 'ok' : 'error',
+      en: result.message,
+      am: result.messageAm,
+    });
+    if (result.cleared) {
+      setStoredCodes(result.remainingCodes);
+      setScanResult([]);
+    }
   };
 
   const renderLeftPanel = (): React.ReactNode => (
@@ -832,6 +1012,30 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
           >
             <Eye className="h-3 w-3" /> {xray ? 'Solid body' : 'X-ray body'}
           </button>
+          <button
+            type="button"
+            aria-pressed={headlightsOn}
+            onClick={() => setHeadlightsOn((value) => !value)}
+            className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-2 text-[10px] font-semibold ${
+              headlightsOn
+                ? 'border-amber-400/40 bg-amber-400/10 text-amber-200'
+                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+            }`}
+          >
+            {headlightsOn ? 'Lights on' : 'Lights off'}
+          </button>
+          <button
+            type="button"
+            aria-pressed={hazardOn}
+            onClick={() => setHazardOn((value) => !value)}
+            className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-2 text-[10px] font-semibold ${
+              hazardOn
+                ? 'border-amber-400/40 bg-amber-400/10 text-amber-200'
+                : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+            }`}
+          >
+            {hazardOn ? 'Hazards on' : 'Hazards off'}
+          </button>
         </div>
       </div>
     </aside>
@@ -877,8 +1081,10 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
               openTrunk={openTrunk}
               xray={xray}
               cameraView={cameraView}
-              warningOn={warningOn}
+              warningOn={sceneWarningOn}
               engineRunning={keyState === 'running'}
+              headlightsOn={headlightsOn}
+              hazardOn={hazardOn}
               removedParts={removedEngineParts}
               exploded={exploded}
               hiddenParts={hiddenParts}
@@ -895,16 +1101,16 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
             </div>
             <div
               className={`mt-1 font-mono text-xl font-bold sm:text-2xl ${
-                warningOn ? 'text-amber-300' : 'text-cyan-300'
+                displayBatteryWarning ? 'text-amber-300' : 'text-cyan-300'
               }`}
             >
-              {battery.toFixed(2)} <span className="text-sm">V</span>
+              {displayBatteryV.toFixed(2)} <span className="text-sm">V</span>
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[8px] text-slate-400 sm:text-[9px]">
               <span className="rounded bg-white/10 px-1.5 py-0.5 font-bold text-slate-200">
                 {KEY_STATE_LABELS[keyState]}
               </span>
-              <span>{SCENARIO_LABELS[scenarioKey]}</span>
+              <span>{diagnosticsActive ? vitzFaultName : SCENARIO_LABELS[scenarioKey]}</span>
             </div>
           </div>
 
@@ -928,9 +1134,9 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
           </div>
         </div>
 
-        {warningOn && (
+        {displayBatteryWarning && (
           <div className="pointer-events-none absolute left-2 top-[104px] inline-flex items-center gap-1 rounded-full border border-red-400/30 bg-red-500/15 px-2 py-1 text-[8px] font-bold uppercase tracking-wide text-red-200 sm:left-3 sm:top-[118px] sm:text-[9px]">
-            <AlertTriangle className="h-3 w-3" /> Warning · check charging system
+            <AlertTriangle className="h-3 w-3" /> Warning · check simulated vehicle
           </div>
         )}
 
@@ -1035,7 +1241,7 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
               </button>
             </div>
             <div className="pointer-events-none text-right text-[8px] text-slate-400 sm:text-[9px]">
-              <div>Drag to orbit · scroll to zoom · click a part</div>
+              <div>Drag orbit · right-drag / Shift-drag pan · scroll or pinch zoom · click a part</div>
               <div>Explode separates parts outward; reset restores camera view.</div>
             </div>
           </div>
@@ -1419,6 +1625,12 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
   const renderOilPanel = (): React.ReactNode => {
     const score = oilChangeScore(oilState);
     const total = OIL_CHANGE_STEPS.length;
+    const recentAttempts = oilState.attempts.slice(-4).reverse();
+    const outcomeTone = (outcome: string): string => {
+      if (outcome === 'advanced') return 'text-emerald-300';
+      if (outcome === 'safety-violation') return 'text-red-300';
+      return 'text-amber-300';
+    };
 
     return (
       <div className="rounded-2xl border border-white/10 bg-[#0b1520] p-4">
@@ -1432,12 +1644,42 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
               : `Step ${Math.min(oilState.stepIndex + 1, total)} / ${total}`}
           </Pill>
         </div>
+        <div
+          role="group"
+          aria-label="Oil-change language"
+          className="mt-2 flex items-center justify-end gap-1"
+        >
+          <button
+            type="button"
+            aria-pressed={inspectionLanguage === 'en'}
+            onClick={() => setInspectionLanguage('en')}
+            className={`rounded px-2 py-0.5 text-[9px] font-bold ${
+              inspectionLanguage === 'en'
+                ? 'bg-cyan-400/20 text-cyan-200'
+                : 'text-slate-500 hover:text-slate-300'
+            }`}
+          >
+            English
+          </button>
+          <button
+            type="button"
+            aria-pressed={inspectionLanguage === 'am'}
+            onClick={() => setInspectionLanguage('am')}
+            className={`rounded px-2 py-0.5 text-[9px] font-bold ${
+              inspectionLanguage === 'am'
+                ? 'bg-cyan-400/20 text-cyan-200'
+                : 'text-slate-500 hover:text-slate-300'
+            }`}
+          >
+            አማርኛ
+          </button>
+        </div>
         <ProgressBar value={oilChangeProgress(oilState)} className="mt-3" />
 
         {oilState.completed ? (
           <div className="mt-3 space-y-2">
             <div className="flex items-center gap-2 rounded-lg border border-emerald-400/20 bg-emerald-400/10 p-2 text-[11px] font-semibold text-emerald-100">
-              <CheckCircle2 className="h-4 w-4" /> Oil change complete.
+              <CheckCircle2 className="h-4 w-4" /> {'Oil change complete.'}
             </div>
             <div className="grid grid-cols-3 gap-2 text-center">
               <div className="rounded-lg border border-white/5 bg-white/[0.03] p-2">
@@ -1449,16 +1691,18 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
                 <div className="text-base font-bold text-amber-300">{oilState.mistakes}</div>
               </div>
               <div className="rounded-lg border border-white/5 bg-white/[0.03] p-2">
-                <div className="text-[9px] uppercase tracking-wide text-slate-500">Pass</div>
-                <div className="text-base font-bold text-slate-200">{OIL_PASS_SCORE}%</div>
+                <div className="text-[9px] uppercase tracking-wide text-slate-500">Safety</div>
+                <div className="text-base font-bold text-red-200">{oilState.safetyViolations}</div>
               </div>
             </div>
             <Pill tone={oilChangePassed(oilState) ? 'green' : 'amber'}>
-              {oilChangePassed(oilState) ? 'Passed' : 'Keep practising'}
+              {oilChangePassed(oilState)
+                ? `Passed (${OIL_PASS_SCORE}% required)`
+                : `Keep practising (${OIL_PASS_SCORE}% required)`}
             </Pill>
             <p className="text-[10px] leading-relaxed text-slate-400">
-              The engine is now running. In a real workshop, verify the oil-pressure light and check
-              for leaks before returning the vehicle.
+              The simulated engine is now running. In a real workshop, verify the oil-pressure light
+              and check for leaks before returning the vehicle.
             </p>
             {saveMessage && <p className="text-[10px] text-slate-400">{saveMessage}</p>}
             <button
@@ -1471,22 +1715,44 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
           </div>
         ) : currentOilStep ? (
           <div className="mt-3 space-y-2">
-            <h3 className="text-sm font-bold leading-tight text-white">{currentOilStep.title}</h3>
+            <h3 className="text-sm font-bold leading-tight text-white">
+              {showOilText(currentOilStep.title, currentOilStep.titleAm)}
+            </h3>
             <p className="text-[11px] leading-relaxed text-slate-300">
-              {currentOilStep.instruction}
+              {showOilText(currentOilStep.instruction, currentOilStep.instructionAm)}
             </p>
             <div className="rounded-lg border border-cyan-400/20 bg-cyan-400/5 p-2 text-[10px] leading-relaxed text-cyan-100">
-              <Info className="mr-1 inline h-3 w-3" /> {currentOilStep.hint}
+              <Info className="mr-1 inline h-3 w-3" />{' '}
+              {showOilText(currentOilStep.hint, currentOilStep.hintAm)}
+            </div>
+            <div className="rounded-lg border border-amber-400/25 bg-amber-400/5 p-2 text-[10px] leading-relaxed text-amber-100">
+              <ShieldCheck className="mr-1 inline h-3 w-3" />{' '}
+              {showOilText(currentOilStep.safety, currentOilStep.safetyAm)}
+            </div>
+            <div className="rounded-lg border border-white/5 bg-white/[0.02] p-2">
+              <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">
+                {showOilText('Before this step', 'ከዚህ ደረጃ በፊት')}
+              </div>
+              <ul className="mt-1 list-inside list-disc space-y-0.5 text-[10px] leading-relaxed text-slate-400">
+                {(inspectionLanguage === 'am'
+                  ? currentOilStep.preconditionsAm
+                  : currentOilStep.preconditions
+                ).map((condition) => (
+                  <li key={condition}>{condition}</li>
+                ))}
+              </ul>
             </div>
             <div className="grid grid-cols-2 gap-2 text-[10px]">
               <div className="rounded-lg border border-white/5 bg-white/[0.03] p-2 leading-relaxed">
-                Required tool: <span className="font-bold text-white">{getTool(currentOilStep.tool)?.label}</span>
+                Required tool:{' '}
+                <span className="font-bold text-white">{getTool(currentOilStep.tool)?.label}</span>
               </div>
               <div className="rounded-lg border border-white/5 bg-white/[0.03] p-2 leading-relaxed">
-                Selected: <span className="font-bold text-white">{selectedToolInfo?.label ?? 'None'}</span>
+                Selected:{' '}
+                <span className="font-bold text-white">{selectedToolInfo?.label ?? 'None'}</span>
               </div>
             </div>
-            <FeedbackBox feedback={oilState.feedback} />
+            <FeedbackBox feedback={oilState.feedback} language={inspectionLanguage} />
             <div className="grid grid-cols-3 gap-2 text-center">
               <div className="rounded-lg border border-white/5 bg-white/[0.03] p-2">
                 <div className="text-[9px] uppercase tracking-wide text-slate-500">Score</div>
@@ -1497,13 +1763,34 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
                 <div className="text-base font-bold text-amber-300">{oilState.mistakes}</div>
               </div>
               <div className="rounded-lg border border-white/5 bg-white/[0.03] p-2">
-                <div className="text-[9px] uppercase tracking-wide text-slate-500">Pass</div>
-                <div className="text-base font-bold text-slate-200">{OIL_PASS_SCORE}%</div>
+                <div className="text-[9px] uppercase tracking-wide text-slate-500">Safety</div>
+                <div className="text-base font-bold text-red-200">{oilState.safetyViolations}</div>
               </div>
             </div>
+            {recentAttempts.length > 0 && (
+              <div className="rounded-lg border border-white/5 bg-white/[0.02] p-2">
+                <div className="text-[9px] font-bold uppercase tracking-wide text-slate-500">
+                  Attempt log (latest first)
+                </div>
+                <ul className="mt-1 space-y-0.5 text-[9px] leading-relaxed">
+                  {recentAttempts.map((entry) => (
+                    <li key={entry.id} className="flex items-start justify-between gap-2">
+                      <span className="min-w-0 text-slate-400">
+                        {getTool(entry.tool)?.short ?? entry.tool} →{' '}
+                        {getWorkshopPart(entry.part)?.label ?? entry.part}
+                      </span>
+                      <span className={`shrink-0 font-bold ${outcomeTone(entry.outcome)}`}>
+                        {entry.outcome.replace(/-/g, ' ')}
+                        {entry.penalty > 0 ? ` −${entry.penalty}` : ''}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <p className="text-[10px] leading-relaxed text-slate-500">
-              Pick the required tool from the bottom tray, then click the amber-highlighted
-              component in the 3D vehicle.
+              Pick the required tool from the bottom tray, then click the amber-highlighted component
+              in the 3D vehicle. Progress, attempts and scores are saved locally on this device.
             </p>
             <button
               type="button"
@@ -1517,195 +1804,362 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
       </div>
     );
   };
-  const renderDiagnosticsPanel = (): React.ReactNode => (
-    <div className="rounded-2xl border border-white/10 bg-[#0b1520] p-4">
-      <h2 className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
-        Vehicle diagnostics
-      </h2>
-      <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
-        The only measured gauge is battery voltage, produced by the verified circuit engine.
-      </p>
+  const renderDiagnosticsPanel = (): React.ReactNode => {
+    const warningLightLabels: Record<string, string> = {
+      check_engine: 'Check engine',
+      battery: 'Battery',
+      coolant_temp: 'Coolant temp',
+    };
+    const faultCodes = vitzTelemetry.dtcs;
+    const scanMessageTone =
+      scanMessage?.tone === 'ok'
+        ? 'border-emerald-400/20 bg-emerald-400/10 text-emerald-200'
+        : scanMessage?.tone === 'error'
+          ? 'border-red-400/20 bg-red-400/10 text-red-200'
+          : 'border-cyan-400/20 bg-cyan-400/5 text-cyan-100';
 
-      <label className="mt-3 block text-[10px] font-bold uppercase tracking-wide text-slate-500">
-        Fault scenario
-        <select
-          value={scenarioKey}
-          onChange={handleScenarioChange}
-          className="mt-1 w-full rounded-lg border border-white/10 bg-[#070d14] px-2 py-2 text-[11px] font-medium text-slate-200 outline-none focus:border-cyan-400/50"
-        >
-          {(Object.keys(SCENARIO_LABELS) as ScenarioKey[]).map((key) => (
-            <option key={key} value={key}>
-              {SCENARIO_LABELS[key]}
-            </option>
-          ))}
-        </select>
-      </label>
-
-      <div className="mt-3 grid grid-cols-4 gap-1">
-        {(['off', 'acc', 'cranking', 'running'] as KeyState[]).map((state) => (
-          <button
-            key={state}
-            type="button"
-            onClick={() => {
-              if (state === 'cranking') {
-                const attempt = attemptEngineStart(scenario);
-                setStartFeedback(attempt);
-                setKeyState(
-                  attempt.outcome === 'started' || attempt.outcome === 'started_with_warning'
-                    ? 'running'
-                    : 'off',
-                );
-                return;
-              }
-              setStartFeedback(null);
-              setKeyState(state);
-            }}
-            className={`rounded-lg border px-1 py-2 text-[9px] font-bold ${
-              keyState === state
-                ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-200'
-                : 'border-white/10 bg-white/5 text-slate-400 hover:bg-white/10'
-            }`}
-          >
-            {KEY_STATE_LABELS[state]}
-          </button>
-        ))}
-      </div>
-
-      {startFeedback && (
-        <div
-          className={`mt-2 rounded-lg border p-2 text-[10px] leading-relaxed ${
-            startFeedback.outcome === 'started'
-              ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200'
-              : startFeedback.outcome === 'started_with_warning'
-                ? 'border-amber-400/30 bg-amber-400/10 text-amber-200'
-                : 'border-red-400/30 bg-red-400/10 text-red-200'
-          }`}
-          role="status"
-        >
-          <p className="font-bold uppercase tracking-wide">
-            {startFeedback.outcome.replace(/_/g, ' ')}
-          </p>
-          <p className="mt-0.5">
-            {langCode === 'am' ? startFeedback.messageAm : startFeedback.message}
-          </p>
-          <p className="mt-0.5 font-mono text-[9px] opacity-80">
-            {startFeedback.batteryUnderLoadV.toFixed(2)} V · {startFeedback.starterCurrentA.toFixed(0)} A ·{' '}
-            {startFeedback.dtcs.length > 0 ? startFeedback.dtcs.join(', ') : 'no DTCs'}
-          </p>
+    return (
+      <div className="rounded-2xl border border-white/10 bg-[#0b1520] p-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+            Vehicle diagnostics
+          </h2>
+          <Pill tone="amber">Simulated</Pill>
         </div>
-      )}
-
-      <div className="mt-3 rounded-xl border border-white/10 bg-[#070d14] p-3">
-        <div className="flex items-center justify-between text-[9px] font-bold uppercase tracking-widest text-slate-500">
-          <span>Battery voltage</span>
-          <BatteryCharging className={`h-4 w-4 ${warningOn ? 'text-amber-300' : 'text-cyan-400'}`} />
-        </div>
-        <div
-          className={`mt-1 font-mono text-3xl font-bold ${
-            warningOn ? 'text-amber-300' : 'text-cyan-300'
-          }`}
-        >
-          {battery.toFixed(2)} <span className="text-sm">V</span>
-        </div>
-        <div className={`mt-1 text-[10px] ${warningOn ? 'text-amber-200' : 'text-emerald-300'}`}>
-          {warningOn
-            ? 'Warning: check the battery, cables and charging system.'
-            : 'Within the expected range for the selected key state.'}
-        </div>
-      </div>
-
-      <div className="mt-2 grid grid-cols-3 gap-1 text-center">
-        <div className="rounded-lg border border-white/5 bg-white/[0.03] p-2">
-          <div className="text-[8px] uppercase tracking-wide text-slate-500">Engine speed</div>
-          <div className="text-[10px] font-bold text-slate-200">{KEY_STATE_LABELS[keyState]}</div>
-        </div>
-        <div className="rounded-lg border border-white/5 bg-white/[0.03] p-2">
-          <div className="text-[8px] uppercase tracking-wide text-slate-500">Temperature</div>
-          <div className="text-[10px] font-bold text-slate-500">Not modelled</div>
-        </div>
-        <div className="rounded-lg border border-white/5 bg-white/[0.03] p-2">
-          <div className="text-[8px] uppercase tracking-wide text-slate-500">Fuel</div>
-          <div className="text-[10px] font-bold text-slate-500">Not modelled</div>
-        </div>
-      </div>
-      <p className="mt-1 text-[9px] leading-relaxed text-slate-500">
-        RPM, temperature and fuel level are not measured by the electrical model. They are shown as
-        information-only states, never as invented numbers.
-      </p>
-
-      <button
-        type="button"
-        onClick={runScan}
-        className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-cyan-400/30 bg-cyan-400/10 px-3 py-2 text-[11px] font-bold text-cyan-200 hover:bg-cyan-400/15"
-      >
-        <ScanLine className="h-3.5 w-3.5" /> Scan OBD-II
-      </button>
-
-      {scanResult === null ? (
-        <p className="mt-2 text-[10px] text-slate-500">
-          Scan the selected scenario to read its stored trouble codes.
-        </p>
-      ) : scanResult.length === 0 ? (
-        <p className="mt-2 rounded-lg border border-emerald-400/20 bg-emerald-400/10 p-2 text-[10px] text-emerald-200">
-          No stored DTCs in this scenario.
-        </p>
-      ) : (
-        <div className="mt-2 space-y-1">
-          {scanResult.map((code) => {
-            const info = DTC_INFO[code];
-            return (
-              <div key={code} className="rounded-lg border border-amber-400/20 bg-amber-400/5 p-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-xs font-bold text-amber-200">{code}</span>
-                  <Pill tone={info?.severity === 'high' ? 'red' : 'amber'}>
-                    {info?.severity ?? 'stored'}
-                  </Pill>
-                </div>
-                <div className="text-[10px] font-semibold text-slate-200">
-                  {info?.title ?? 'Stored code'}
-                </div>
-                <div className="text-[9px] leading-relaxed text-slate-400">
-                  {info?.description ?? 'Consult the workshop manual.'}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {scanResult !== null && (
-        <button
-          type="button"
-          onClick={clearDtcs}
-          className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-[11px] font-bold text-amber-200 hover:bg-amber-400/15"
-        >
-          <RotateCcw className="h-3.5 w-3.5" /> Clear DTCs
-        </button>
-      )}
-      {clearMessage && (
         <p
-          className={`mt-2 rounded-lg border p-2 text-[10px] leading-relaxed ${
-            scanResult !== null && scanResult.length === 0
-              ? 'border-emerald-400/20 bg-emerald-400/10 text-emerald-200'
-              : 'border-red-400/20 bg-red-400/10 text-red-200'
-          }`}
+          data-testid="obd-simulation-label"
+          className="mt-2 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2 py-1.5 text-[9px] font-bold uppercase tracking-wider text-amber-200"
         >
-          {clearMessage}
+          SIMULATED — NOT REAL OBD-II DATA
         </p>
-      )}
+        <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
+          Deterministic Vitz 1NR-FE training model ({VITZ_SPECS.engine}). Every reading and code
+          below is calculated from the selected state and fault, never scanned from a real vehicle.
+        </p>
 
-      <div className="mt-3">
-        <div className="text-[9px] font-bold uppercase tracking-widest text-slate-500">
-          Scenario symptoms
-        </div>
-        <ul className="mt-1 list-inside list-disc space-y-0.5 text-[10px] text-slate-400">
-          {scenario.symptoms.map((symptom) => (
-            <li key={symptom}>{symptom}</li>
+        <label className="mt-3 block text-[10px] font-bold uppercase tracking-wide text-slate-500">
+          Vehicle fault scenario
+          <select
+            value={vitzFault}
+            onChange={handleVitzFaultChange}
+            className="mt-1 w-full rounded-lg border border-white/10 bg-[#070d14] px-2 py-2 text-[11px] font-medium text-slate-200 outline-none focus:border-cyan-400/50"
+          >
+            {(Object.keys(VITZ_FAULTS) as VitzFaultId[]).map((key) => {
+              const fault = VITZ_FAULTS[key];
+              return (
+                <option key={key} value={key}>
+                  {vitzFaultLabel(key, langCode === 'am' ? 'am' : 'en')}
+                  {fault.dtc ? ` (${fault.dtc})` : ''}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+        <p className="mt-1 text-[9px] leading-relaxed text-slate-500">
+          Active simulated fault: {vitzFaultName}
+          {VITZ_FAULTS[vitzFault].affectedPart !== 'none'
+            ? ` · affected part: ${VITZ_FAULTS[vitzFault].affectedPart.replace(/_/g, ' ')}`
+            : ''}
+          {faultCodes.length > 0 ? ` · active code: ${faultCodes.join(', ')}` : ' · no active code'}
+        </p>
+
+        <div className="mt-3 grid grid-cols-4 gap-1">
+          {(['off', 'acc', 'cranking', 'running'] as KeyState[]).map((state) => (
+            <button
+              key={state}
+              type="button"
+              onClick={() => {
+                if (state === 'cranking') {
+                  const attempt = attemptEngineStart(scenario);
+                  setStartFeedback(attempt);
+                  setKeyState(
+                    attempt.outcome === 'started' || attempt.outcome === 'started_with_warning'
+                      ? 'running'
+                      : 'off',
+                  );
+                  return;
+                }
+                setStartFeedback(null);
+                setKeyState(state);
+              }}
+              className={`rounded-lg border px-1 py-2 text-[9px] font-bold ${
+                keyState === state
+                  ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-200'
+                  : 'border-white/10 bg-white/5 text-slate-400 hover:bg-white/10'
+              }`}
+            >
+              {KEY_STATE_LABELS[state]}
+            </button>
           ))}
-        </ul>
+        </div>
+
+        {startFeedback && (
+          <div
+            className={`mt-2 rounded-lg border p-2 text-[10px] leading-relaxed ${
+              startFeedback.outcome === 'started'
+                ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200'
+                : startFeedback.outcome === 'started_with_warning'
+                  ? 'border-amber-400/30 bg-amber-400/10 text-amber-200'
+                  : 'border-red-400/30 bg-red-400/10 text-red-200'
+            }`}
+            role="status"
+          >
+            <p className="font-bold uppercase tracking-wide">
+              {startFeedback.outcome.replace(/_/g, ' ')}
+            </p>
+            <p className="mt-0.5">
+              {langCode === 'am' ? startFeedback.messageAm : startFeedback.message}
+            </p>
+            <p className="mt-0.5 font-mono text-[9px] opacity-80">
+              {startFeedback.batteryUnderLoadV.toFixed(2)} V ·{' '}
+              {startFeedback.starterCurrentA.toFixed(0)} A ·{' '}
+              {startFeedback.dtcs.length > 0 ? startFeedback.dtcs.join(', ') : 'no DTCs'}
+            </p>
+          </div>
+        )}
+
+        <div className="mt-3 rounded-xl border border-white/10 bg-[#070d14] p-3">
+          <div className="flex items-center justify-between gap-2 text-[9px] font-bold uppercase tracking-widest text-slate-500">
+            <span>Simulated instrument panel</span>
+            <span className="font-mono normal-case tracking-normal text-slate-500">
+              {KEY_STATE_LABELS[keyState]}
+            </span>
+          </div>
+          <div className="mt-2 grid grid-cols-2 gap-1.5">
+            <div className="rounded-lg border border-white/5 bg-white/[0.03] p-2">
+              <div className="text-[8px] uppercase tracking-wide text-slate-500">Engine speed</div>
+              <div className="font-mono text-sm font-bold text-cyan-200" data-testid="vitz-rpm">
+                {vitzTelemetry.rpm.toFixed(0)} <span className="text-[9px]">rpm</span>
+              </div>
+            </div>
+            <div className="rounded-lg border border-white/5 bg-white/[0.03] p-2">
+              <div className="text-[8px] uppercase tracking-wide text-slate-500">Coolant</div>
+              <div
+                className={`font-mono text-sm font-bold ${
+                  vitzTelemetry.coolantC >= 105 ? 'text-red-300' : 'text-emerald-300'
+                }`}
+                data-testid="vitz-coolant"
+              >
+                {vitzTelemetry.coolantC.toFixed(1)} <span className="text-[9px]">°C</span>
+              </div>
+            </div>
+            <div className="rounded-lg border border-white/5 bg-white/[0.03] p-2">
+              <div className="text-[8px] uppercase tracking-wide text-slate-500">Battery</div>
+              <div
+                className={`font-mono text-sm font-bold ${
+                  vitzTelemetry.batteryV < 12.2 || vitzTelemetry.batteryV < 13.2 && keyState === 'running'
+                    ? 'text-amber-300'
+                    : 'text-cyan-200'
+                }`}
+                data-testid="vitz-battery"
+              >
+                {vitzTelemetry.batteryV.toFixed(1)} <span className="text-[9px]">V</span>
+              </div>
+            </div>
+            <div className="rounded-lg border border-white/5 bg-white/[0.03] p-2">
+              <div className="text-[8px] uppercase tracking-wide text-slate-500">Engine load</div>
+              <div className="font-mono text-sm font-bold text-slate-200" data-testid="vitz-load">
+                {vitzTelemetry.engineLoadPct} <span className="text-[9px]">%</span>
+              </div>
+            </div>
+            <div className="rounded-lg border border-white/5 bg-white/[0.03] p-2">
+              <div className="text-[8px] uppercase tracking-wide text-slate-500">MAF</div>
+              <div className="font-mono text-sm font-bold text-slate-200" data-testid="vitz-maf">
+                {vitzTelemetry.mafGps.toFixed(2)} <span className="text-[9px]">g/s</span>
+              </div>
+            </div>
+            <div className="rounded-lg border border-white/5 bg-white/[0.03] p-2">
+              <div className="text-[8px] uppercase tracking-wide text-slate-500">STFT</div>
+              <div className="font-mono text-sm font-bold text-slate-200" data-testid="vitz-stft">
+                {vitzTelemetry.stftPct >= 0 ? '+' : ''}
+                {vitzTelemetry.stftPct.toFixed(1)} <span className="text-[9px]">%</span>
+              </div>
+            </div>
+            <div className="rounded-lg border border-white/5 bg-white/[0.03] p-2">
+              <div className="text-[8px] uppercase tracking-wide text-slate-500">Cooling fan</div>
+              <div className="font-mono text-sm font-bold text-slate-200" data-testid="vitz-fan">
+                {vitzTelemetry.fanSpeedPct} <span className="text-[9px]">%</span>
+              </div>
+            </div>
+            <div className="rounded-lg border border-white/5 bg-white/[0.03] p-2">
+              <div className="text-[8px] uppercase tracking-wide text-slate-500">Fuel rail</div>
+              <div className="font-mono text-sm font-bold text-slate-200" data-testid="vitz-fuel">
+                {vitzTelemetry.fuelBar.toFixed(1)} <span className="text-[9px]">bar</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center gap-1" aria-label="Warning lamps">
+            {vitzTelemetry.warningLights.length === 0 ? (
+              <span className="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2 py-0.5 text-[8px] font-bold uppercase tracking-wide text-emerald-200">
+                No warning lamps
+              </span>
+            ) : (
+              vitzTelemetry.warningLights.map((lamp) => (
+                <span
+                  key={lamp}
+                  className="rounded-full border border-red-400/30 bg-red-500/15 px-2 py-0.5 text-[8px] font-bold uppercase tracking-wide text-red-200"
+                >
+                  {warningLightLabels[lamp] ?? lamp}
+                </span>
+              ))
+            )}
+            {vitzTelemetry.misfire && (
+              <span className="rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[8px] font-bold uppercase tracking-wide text-amber-200">
+                Misfire: coil #2 (simulated)
+              </span>
+            )}
+          </div>
+
+          <div className="mt-3 space-y-2">
+            <label className="block text-[9px] font-bold uppercase tracking-wide text-slate-500">
+              Simulated throttle: <span className="text-slate-200">{throttlePct}%</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={throttlePct}
+                onChange={(event) => setThrottlePct(Number(event.target.value))}
+                className="mt-1 w-full accent-cyan-400"
+              />
+            </label>
+            <label className="block text-[9px] font-bold uppercase tracking-wide text-slate-500">
+              Simulated time since start: <span className="text-slate-200">{simSeconds}s</span>
+              <input
+                type="range"
+                min={0}
+                max={120}
+                step={5}
+                value={simSeconds}
+                onChange={(event) => setSimSeconds(Number(event.target.value))}
+                className="mt-1 w-full accent-cyan-400"
+              />
+            </label>
+            <p className="text-[9px] leading-relaxed text-slate-500">
+              Throttle raises RPM, load and airflow; time warms coolant toward 88 °C. A stuck
+              thermostat raises coolant to 109.5 °C and turns the fan on. Battery voltage depends
+              on engine state and the weak-battery fault.
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-3 rounded-xl border border-cyan-400/15 bg-[#070d14] p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[9px] font-bold uppercase tracking-widest text-slate-400">
+              OBD-II scanner (simulated)
+            </div>
+            <ScanLine className="h-4 w-4 text-cyan-300" />
+          </div>
+          <button
+            type="button"
+            onClick={runScan}
+            className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-cyan-400/30 bg-cyan-400/10 px-3 py-2 text-[11px] font-bold text-cyan-200 hover:bg-cyan-400/15"
+          >
+            <ScanLine className="h-3.5 w-3.5" /> Scan OBD-II (simulated)
+          </button>
+          <p className="mt-1 text-[9px] leading-relaxed text-slate-500">
+            The simulated DLC has power in Accessory or Running. With the engine off, the scan tool
+            can still read stored codes.
+          </p>
+
+          {scanResult === null ? (
+            <p className="mt-2 text-[10px] text-slate-500">
+              Run a scan to read codes stored in simulated ECU memory.
+              {storedCodes.length > 0
+                ? ` ${storedCodes.length} simulated code(s) are recorded and awaiting a scan.`
+                : ''}
+            </p>
+          ) : scanResult.length === 0 ? (
+            <p className="mt-2 rounded-lg border border-emerald-400/20 bg-emerald-400/10 p-2 text-[10px] text-emerald-200">
+              No stored DTCs in the simulated ECU.
+            </p>
+          ) : (
+            <div className="mt-2 space-y-1" data-testid="obd-scan-results">
+              {scanResult.map((code) => {
+                const info = DTC_INFO[code];
+                return (
+                  <div key={code} className="rounded-lg border border-amber-400/20 bg-amber-400/5 p-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-bold text-amber-200">{code}</span>
+                      <Pill tone={info?.severity === 'high' ? 'red' : 'amber'}>
+                        {info?.severity ?? 'stored'}
+                      </Pill>
+                    </div>
+                    <div className="text-[10px] font-semibold text-slate-200">
+                      {langCode === 'am' && info?.titleAm ? info.titleAm : info?.title ?? 'Stored code'}
+                    </div>
+                    <div className="text-[9px] leading-relaxed text-slate-400">
+                      {langCode === 'am' && info?.descriptionAm
+                        ? info.descriptionAm
+                        : info?.description ?? 'Consult the workshop manual.'}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {scanResult !== null && (
+            <button
+              type="button"
+              onClick={clearDtcs}
+              disabled={clearBlockReason !== null}
+              title={clearBlockReason ?? 'Clear stored simulated DTCs'}
+              className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-[11px] font-bold text-amber-200 hover:bg-amber-400/15 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Clear stored DTCs
+            </button>
+          )}
+          {scanResult !== null && clearBlockReason && (
+            <p className="mt-1 text-[9px] leading-relaxed text-amber-200/80" data-testid="clear-blocked-reason">
+              Clear unavailable: {clearBlockReason}
+            </p>
+          )}
+          {scanMessage && (
+            <p
+              className={`mt-2 rounded-lg border p-2 text-[10px] leading-relaxed ${scanMessageTone}`}
+              role="status"
+            >
+              {langCode === 'am' ? scanMessage.am : scanMessage.en}
+            </p>
+          )}
+        </div>
+
+        <details className="mt-3 rounded-xl border border-white/10 bg-white/[0.02] p-3">
+          <summary className="cursor-pointer text-[9px] font-bold uppercase tracking-widest text-slate-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400">
+            Electrical bench (starter &amp; multimeter solver)
+          </summary>
+          <label className="mt-2 block text-[10px] font-bold uppercase tracking-wide text-slate-500">
+            Electrical bench scenario
+            <select
+              value={scenarioKey}
+              onChange={handleScenarioChange}
+              className="mt-1 w-full rounded-lg border border-white/10 bg-[#070d14] px-2 py-2 text-[11px] font-medium text-slate-200 outline-none focus:border-cyan-400/50"
+            >
+              {(Object.keys(SCENARIO_LABELS) as ScenarioKey[]).map((key) => (
+                <option key={key} value={key}>
+                  {SCENARIO_LABELS[key]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="mt-2 rounded-lg border border-white/5 bg-white/[0.03] p-2 font-mono text-[10px] text-slate-300">
+            Circuit supply: {battery.toFixed(2)} V · {KEY_STATE_LABELS[keyState]}
+          </p>
+          <p className="mt-1 text-[9px] leading-relaxed text-slate-500">
+            This bench drives the multimeter and starter attempt below. It is separate from the
+            Vitz telemetry gauges above, which use the vehicle fault scenario.
+          </p>
+          <ul className="mt-2 list-inside list-disc space-y-0.5 text-[10px] text-slate-400">
+            {scenario.symptoms.map((symptom) => (
+              <li key={symptom}>{symptom}</li>
+            ))}
+          </ul>
+        </details>
       </div>
-    </div>
-  );
+    );
+  };
   const selectMeterMode = (nextMode: MeterMode): void => {
     setMeterMode(nextMode);
     setActiveProbe(null);
@@ -1929,16 +2383,20 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
                   <button
                     key={tool.id}
                     type="button"
-                    title={tool.description}
+                    title={
+                      tool.implemented
+                        ? tool.description
+                        : `Unavailable in this prototype — ${tool.description}`
+                    }
+                    disabled={!tool.implemented}
+                    aria-disabled={!tool.implemented}
                     onClick={() => handleToolSelect(tool.id)}
                     className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1.5 text-[10px] font-semibold transition-colors ${
-                      active
-                        ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-200'
-                        : tool.usedInOilChange ||
-                            tool.id === 'multimeter' ||
-                            tool.id === 'obdScanner'
-                          ? 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                          : 'border-white/5 bg-white/[0.02] text-slate-500 hover:bg-white/5'
+                      !tool.implemented
+                        ? 'cursor-not-allowed border-white/5 bg-white/[0.02] text-slate-600 line-through'
+                        : active
+                          ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-200'
+                          : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
                     }`}
                   >
                     {TOOL_ICON[tool.id]}
@@ -1947,6 +2405,10 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
                 );
               })}
             </div>
+            <p className="mt-0.5 text-[8px] text-slate-600">
+              Struck-through tools are unavailable in this prototype; hover or focus them for the
+              reason.
+            </p>
           </div>
 
           <div className="w-full shrink-0 rounded-xl border border-white/10 bg-[#070d14] p-2 xl:w-[300px]">
@@ -1961,9 +2423,10 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
                   </span>
                 </div>
                 <ProgressBar value={oilChangeProgress(oilState)} className="mt-1.5" />
-                <div className="mt-1 flex items-center justify-between text-[9px] text-slate-500">
+                <div className="mt-1 flex items-center justify-between gap-2 text-[9px] text-slate-500">
                   <span>Score {oilChangeScore(oilState)}%</span>
                   <span>Mistakes {oilState.mistakes}</span>
+                  <span>Safety {oilState.safetyViolations}</span>
                 </div>
               </>
             ) : mode === 'inspect' ? (

@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+﻿import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { CameraView, WorkshopPartId } from './workshopData';
 import { pistonTravel, valveLift } from './engineKinematics';
 import { explodeOffset, explodedPosition, isPartVisible } from './sceneControls';
@@ -17,6 +18,10 @@ export interface WorkshopSceneProps {
   warningOn: boolean;
   /** Drives the four-stroke piston/valve/crankshaft animation. */
   engineRunning: boolean;
+  /** Low-beam headlights, modelled with emissive lenses and a soft ground glow. */
+  headlightsOn?: boolean;
+  /** Hazard lamps blink the amber indicator lenses. */
+  hazardOn?: boolean;
   /** Engine parts that have been removed/installed in the bay. */
   removedParts?: Set<WorkshopPartId>;
   /** Separates selectable parts outward from the engine bay center. */
@@ -45,6 +50,7 @@ interface SceneHandles {
   rightDoorTarget: number;
   trunkTarget: number;
   bodyMaterials: THREE.MeshStandardMaterial[];
+  glassMaterials: THREE.MeshStandardMaterial[];
   warningMaterial: THREE.MeshStandardMaterial | null;
   animationId: number;
   xray: boolean;
@@ -53,27 +59,40 @@ interface SceneHandles {
   pistons: THREE.Mesh[];
   valves: THREE.Mesh[];
   crankshaft: THREE.Object3D;
+  fan: THREE.Group;
+  wheels: THREE.Group[];
+  headlightMaterials: THREE.MeshStandardMaterial[];
+  indicatorMaterials: THREE.MeshStandardMaterial[];
+  headlightGlow: THREE.PointLight;
+  headlightsOn: boolean;
+  hazardOn: boolean;
 }
 
 const VIEW_PRESETS: Record<
   CameraView,
   { position: [number, number, number]; target: [number, number, number] }
 > = {
-  exterior: { position: [5.6, 2.8, 6.8], target: [0, 0.8, 0] },
-  engine: { position: [3.2, 2.2, 3.6], target: [0.9, 0.9, 0] },
-  underbody: { position: [3.6, 0.8, 3.4], target: [0.8, 0.35, 0] },
-  interior: { position: [-0.15, 1.28, 0.45], target: [0.75, 1.05, 0.05] },
+  exterior: { position: [5.6, 2.3, 5.2], target: [0, 0.82, 0] },
+  engine: { position: [3.5, 2.2, 2.5], target: [1.18, 0.8, 0.08] },
+  underbody: { position: [2.8, 0.46, 2.35], target: [1.02, 0.42, 0.02] },
+  interior: { position: [-0.22, 1.23, 0.43], target: [0.72, 1.06, 0.28] },
+  brakes: { position: [2.8, 0.76, 2.4], target: [1.33, 0.38, 0.8] },
 };
 
 /** Positions of the six electrical test points, used for probe markers. */
 const PART_ANCHORS: Partial<Record<WorkshopPartId, [number, number, number]>> = {
-  batteryPositive: [0.76, 1.01, 0.62],
-  batteryNegative: [0.56, 1.01, 0.62],
-  starterSolenoid: [0.85, 0.8, -0.55],
-  starterCase: [0.85, 0.55, -0.55],
-  alternatorBPlus: [1.15, 0.98, -0.35],
-  alternatorCase: [1.15, 0.75, -0.45],
+  batteryPositive: [0.86, 0.96, 0.56],
+  batteryNegative: [0.7, 0.96, 0.56],
+  starterSolenoid: [1.04, 0.74, 0.4],
+  starterCase: [1.05, 0.51, 0.49],
+  alternatorBPlus: [1.57, 0.85, 0.38],
+  alternatorCase: [1.57, 0.68, 0.44],
 };
+
+const CAMERA_MIN_RADIUS = 0.28;
+const CAMERA_MAX_RADIUS = 12;
+const CAMERA_MIN_POLAR = 0.12;
+const CAMERA_MAX_POLAR = Math.PI - 0.12;
 
 function setMeshEmissive(mesh: THREE.Mesh, color: number, intensity: number): void {
   const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -97,6 +116,8 @@ export default function WorkshopScene({
   cameraView,
   warningOn,
   engineRunning,
+  headlightsOn = false,
+  hazardOn = false,
   removedParts,
   exploded = false,
   hiddenParts,
@@ -120,11 +141,11 @@ export default function WorkshopScene({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x070d14);
-    scene.fog = new THREE.Fog(0x070d14, 14, 32);
+    scene.fog = new THREE.Fog(0x070d14, 16, 34);
 
-    const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 80);
-    const target = new THREE.Vector3(0, 0.8, 0);
-    camera.position.set(5.6, 2.8, 6.8);
+    const camera = new THREE.PerspectiveCamera(42, width / height, 0.03, 80);
+    const target = new THREE.Vector3(0, 0.82, 0);
+    camera.position.set(5.6, 2.3, 5.2);
     camera.lookAt(target);
 
     const renderer = new THREE.WebGLRenderer({
@@ -137,27 +158,28 @@ export default function WorkshopScene({
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.1;
+    renderer.toneMappingExposure = 1.08;
 
     const canvas = renderer.domElement;
     canvas.style.width = '100%';
     canvas.style.height = '100%';
     canvas.style.display = 'block';
     canvas.style.touchAction = 'none';
-    canvas.setAttribute('aria-label', 'Interactive 3D vehicle workshop');
+    canvas.setAttribute('aria-label', 'Interactive 3D compact hatchback workshop');
     container.appendChild(canvas);
 
     const partMeshes = new Map<WorkshopPartId, THREE.Mesh[]>();
     const bodyMaterials: THREE.MeshStandardMaterial[] = [];
+    const glassMaterials: THREE.MeshStandardMaterial[] = [];
     const anchors = new THREE.Group();
     anchors.name = 'workshop-anchors';
     scene.add(anchors);
 
-    const makeBodyMaterial = (color = 0x1d3b62): THREE.MeshStandardMaterial => {
+    const makeBodyMaterial = (color = 0x17466f): THREE.MeshStandardMaterial => {
       const material = new THREE.MeshStandardMaterial({
         color,
-        metalness: 0.55,
-        roughness: 0.34,
+        metalness: 0.5,
+        roughness: 0.36,
       });
       bodyMaterials.push(material);
       return material;
@@ -204,6 +226,26 @@ export default function WorkshopScene({
       return mesh;
     };
 
+    const roundedBox = (
+      w: number,
+      h: number,
+      d: number,
+      radius: number,
+      material: THREE.Material,
+      partId?: WorkshopPartId,
+      segments = 4,
+    ): THREE.Mesh => {
+      const safeRadius = Math.min(radius, Math.min(w, h, d) * 0.46);
+      const mesh = new THREE.Mesh(
+        new RoundedBoxGeometry(w, h, d, segments, safeRadius),
+        material,
+      );
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      if (partId) addPart(partId, mesh);
+      return mesh;
+    };
+
     const cylinder = (
       radiusTop: number,
       radiusBottom: number,
@@ -222,6 +264,77 @@ export default function WorkshopScene({
       return mesh;
     };
 
+    const extrudeShape = (
+      shape: THREE.Shape,
+      depth: number,
+      material: THREE.Material,
+      bevelSize = 0.02,
+      curveSegments = 18,
+    ): THREE.Mesh => {
+      const geometry = new THREE.ExtrudeGeometry(shape, {
+        depth,
+        bevelEnabled: bevelSize > 0,
+        bevelThickness: bevelSize,
+        bevelSize,
+        bevelSegments: 3,
+        curveSegments,
+      });
+      geometry.translate(0, 0, -depth / 2);
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    };
+
+    const beamBetween = (
+      start: [number, number, number],
+      end: [number, number, number],
+      radius: number,
+      material: THREE.Material,
+      partId?: WorkshopPartId,
+      radialSegments = 10,
+    ): THREE.Mesh => {
+      const startV = new THREE.Vector3(...start);
+      const endV = new THREE.Vector3(...end);
+      const length = startV.distanceTo(endV);
+      const mesh = cylinder(radius, radius, length, material, partId, radialSegments);
+      mesh.position.copy(startV).add(endV).multiplyScalar(0.5);
+      mesh.quaternion.setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        endV.clone().sub(startV).normalize(),
+      );
+      return mesh;
+    };
+
+    const tubeThrough = (
+      points: Array<[number, number, number]>,
+      radius: number,
+      material: THREE.Material,
+      partId?: WorkshopPartId,
+      tubularSegments = 28,
+    ): THREE.Mesh => {
+      const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)));
+      const mesh = new THREE.Mesh(
+        new THREE.TubeGeometry(curve, tubularSegments, radius, 8, false),
+        material,
+      );
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      if (partId) addPart(partId, mesh);
+      return mesh;
+    };
+
+    const glassMaterial = new THREE.MeshStandardMaterial({
+      color: 0x0b2033,
+      metalness: 0.55,
+      roughness: 0.08,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    glassMaterials.push(glassMaterial);
+
     // ---------------------------------------------------------------- Workshop
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(30, 30),
@@ -235,10 +348,7 @@ export default function WorkshopScene({
     grid.position.y = 0.002;
     scene.add(grid);
 
-    const wallMaterial = new THREE.MeshStandardMaterial({
-      color: 0x0b1520,
-      roughness: 0.9,
-    });
+    const wallMaterial = new THREE.MeshStandardMaterial({ color: 0x0b1520, roughness: 0.9 });
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(22, 7, 0.2), wallMaterial);
     backWall.position.set(0, 3.5, -7);
     backWall.receiveShadow = true;
@@ -266,7 +376,7 @@ export default function WorkshopScene({
     scene.add(new THREE.HemisphereLight(0xa9c8ff, 0x0a1018, 0.9));
     scene.add(new THREE.AmbientLight(0xffffff, 0.18));
 
-    const keyLight = new THREE.DirectionalLight(0xffffff, 2.5);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
     keyLight.position.set(5, 9, 6);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(1024, 1024);
@@ -287,183 +397,488 @@ export default function WorkshopScene({
     warmLight.position.set(-5, 2.8, -3.5);
     scene.add(warmLight);
 
-    // ---------------------------------------------------------------- Car
     const car = new THREE.Group();
+    car.name = 'vitz-xp130-inspired-hatchback';
     scene.add(car);
 
-    const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.32, 1.88), makeBodyMaterial());
-    lowerBody.position.set(0, 0.55, 0);
-    lowerBody.castShadow = true;
-    lowerBody.receiveShadow = true;
-    car.add(lowerBody);
+    const trimMaterial = makeMaterial(0x0b1118, 0.15, 0.82);
+    const rubberMaterial = new THREE.MeshStandardMaterial({ color: 0x11161d, roughness: 0.95 });
+    const silverMaterial = makeMaterial(0xb8c2cc, 0.85, 0.28);
+    const darkMetalMaterial = makeMaterial(0x374151, 0.55, 0.55);
 
-    const frontNose = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.32, 1.76), makeBodyMaterial(0x18395f));
-    frontNose.position.set(2.15, 0.56, 0);
-    frontNose.castShadow = true;
-    car.add(frontNose);
+    // Smooth lower side panels with open wheel arches. The extrude gives the
+    // body a rounded shoulder instead of a stack of rectangular boxes.
+    const sidePanelShape = new THREE.Shape();
+    sidePanelShape.moveTo(-2.02, 0.3);
+    sidePanelShape.lineTo(-2.05, 0.5);
+    sidePanelShape.quadraticCurveTo(-2.03, 0.72, -1.92, 0.84);
+    sidePanelShape.quadraticCurveTo(-1.5, 0.94, -0.6, 0.94);
+    sidePanelShape.lineTo(0.92, 0.95);
+    sidePanelShape.quadraticCurveTo(1.45, 0.94, 1.95, 0.8);
+    sidePanelShape.quadraticCurveTo(2.06, 0.68, 2.04, 0.48);
+    sidePanelShape.quadraticCurveTo(2.02, 0.34, 1.96, 0.3);
+    sidePanelShape.lineTo(1.75, 0.32);
+    sidePanelShape.absarc(1.33, 0.32, 0.42, 0, Math.PI, false);
+    sidePanelShape.lineTo(-0.83, 0.32);
+    sidePanelShape.absarc(-1.25, 0.32, 0.42, 0, Math.PI, false);
+    sidePanelShape.lineTo(-2.02, 0.3);
 
-    const rearDeck = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.3, 1.72), makeBodyMaterial(0x18395f));
-    rearDeck.position.set(-1.55, 0.84, 0);
-    rearDeck.castShadow = true;
-    car.add(rearDeck);
-
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.6, 1.66), makeBodyMaterial(0x1f4573));
-    cabin.position.set(-0.35, 1.1, 0);
-    cabin.castShadow = true;
-    cabin.receiveShadow = true;
-    car.add(cabin);
-
-    const glassMaterial = new THREE.MeshStandardMaterial({
-      color: 0x0b1a2b,
-      metalness: 0.6,
-      roughness: 0.15,
-      transparent: true,
-      opacity: 0.82,
-    });
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.38, 1.48), glassMaterial);
-    windshield.position.set(0.65, 1.2, 0);
-    car.add(windshield);
-    const rearWindow = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.34, 1.46), glassMaterial);
-    rearWindow.position.set(-1.35, 1.2, 0);
-    car.add(rearWindow);
-    const leftWindow = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.3, 0.03), glassMaterial);
-    leftWindow.position.set(-0.35, 1.22, 0.845);
-    car.add(leftWindow);
-    const rightWindow = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.3, 0.03), glassMaterial);
-    rightWindow.position.set(-0.35, 1.22, -0.845);
-    car.add(rightWindow);
-
-    for (const z of [0.9, -0.9]) {
-      const fenderFront = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.3, 0.12), makeBodyMaterial(0x18395f));
-      fenderFront.position.set(1.1, 0.84, z);
-      fenderFront.castShadow = true;
-      car.add(fenderFront);
-      const fenderRear = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.28, 0.12), makeBodyMaterial(0x18395f));
-      fenderRear.position.set(-1.45, 0.84, z);
-      fenderRear.castShadow = true;
-      car.add(fenderRear);
+    for (const side of [1, -1]) {
+      const panel = extrudeShape(sidePanelShape, 0.11, makeBodyMaterial(0x184a74), 0.018, 22);
+      panel.position.z = side * 0.765;
+      car.add(panel);
     }
 
-    const bumperMaterial = makeMaterial(0x111827, 0.3, 0.75);
-    const frontBumper = box(0.16, 0.2, 1.86, bumperMaterial);
-    frontBumper.position.set(2.42, 0.52, 0);
-    car.add(frontBumper);
-    const rearBumper = box(0.16, 0.2, 1.86, bumperMaterial);
-    rearBumper.position.set(-2.28, 0.52, 0);
-    car.add(rearBumper);
+    const floorPan = roundedBox(
+      3.45,
+      0.09,
+      1.42,
+      0.03,
+      makeMaterial(0x111820, 0.45, 0.68),
+    );
+    floorPan.position.set(-0.16, 0.39, 0);
+    car.add(floorPan);
 
-    // ---------------------------------------------------------------- Wheels
-    const tireMaterial = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.95 });
-    const rimMaterial = new THREE.MeshStandardMaterial({
-      color: 0x9ca3af,
-      metalness: 0.85,
-      roughness: 0.28,
-    });
-    for (const x of [1.35, -1.35]) {
-      for (const z of [0.92, -0.92]) {
-        const tire = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.36, 0.36, 0.22, 28),
-          tireMaterial,
-        );
-        tire.rotation.x = Math.PI / 2;
-        tire.position.set(x, 0.36, z);
-        tire.castShadow = true;
-        car.add(tire);
+    const engineBayFloor = roundedBox(
+      1.0,
+      0.05,
+      1.4,
+      0.02,
+      makeMaterial(0x141c24, 0.35, 0.76),
+    );
+    engineBayFloor.position.set(1.46, 0.46, 0);
+    car.add(engineBayFloor);
 
-        const rim = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.2, 0.2, 0.24, 20),
-          rimMaterial,
-        );
-        rim.rotation.x = Math.PI / 2;
-        rim.position.set(x, 0.36, z);
-        car.add(rim);
-      }
+    const cabinFloor = roundedBox(1.92, 0.035, 1.38, 0.012, makeMaterial(0x1a2028, 0.1, 0.92));
+    cabinFloor.position.set(-0.34, 0.455, 0);
+    car.add(cabinFloor);
+
+    // Roof, pillars and glass create a recognisable tall, short hatchback cabin.
+    const roof = roundedBox(1.66, 0.1, 1.54, 0.045, makeBodyMaterial(0x184a74), undefined, 5);
+    roof.position.set(-0.53, 1.5, 0);
+    car.add(roof);
+
+    for (const side of [1, -1]) {
+      car.add(
+        beamBetween(
+          [0.34, 1.46, side * 0.68],
+          [-1.3, 1.46, side * 0.68],
+          0.032,
+          makeBodyMaterial(0x184a74),
+        ),
+      );
+      car.add(
+        beamBetween(
+          [0.94, 0.94, side * 0.76],
+          [0.34, 1.46, side * 0.68],
+          0.042,
+          makeBodyMaterial(0x184a74),
+        ),
+      );
+      car.add(
+        beamBetween(
+          [-0.32, 0.92, side * 0.76],
+          [-0.32, 1.45, side * 0.7],
+          0.035,
+          makeBodyMaterial(0x184a74),
+        ),
+      );
+      car.add(
+        beamBetween(
+          [-1.25, 1.44, side * 0.68],
+          [-1.9, 0.92, side * 0.76],
+          0.052,
+          makeBodyMaterial(0x184a74),
+        ),
+      );
+    }
+
+    car.add(
+      beamBetween(
+        [0.34, 1.46, 0.68],
+        [0.34, 1.46, -0.68],
+        0.028,
+        makeBodyMaterial(0x184a74),
+      ),
+    );
+
+    const windshield = new THREE.Mesh(
+      new THREE.BoxGeometry(0.79, 0.018, 1.24),
+      glassMaterial,
+    );
+    windshield.position.set(0.65, 1.2, 0);
+    windshield.rotation.z = Math.atan2(0.48, -0.62);
+    car.add(windshield);
+
+    const cowlTrim = roundedBox(0.1, 0.035, 1.3, 0.015, trimMaterial);
+    cowlTrim.position.set(0.94, 0.955, 0);
+    car.add(cowlTrim);
+
+    const sideWindowShape = (points: Array<[number, number]>): THREE.Shape => {
+      const shape = new THREE.Shape();
+      shape.moveTo(points[0][0], points[0][1]);
+      for (let i = 1; i < points.length; i += 1) shape.lineTo(points[i][0], points[i][1]);
+      shape.closePath();
+      return shape;
+    };
+
+    const quarterGlassShape = sideWindowShape([
+      [-0.36, 0.94],
+      [-0.4, 1.42],
+      [-1.02, 1.42],
+      [-1.34, 0.96],
+    ]);
+    for (const side of [1, -1]) {
+      const quarterGlass = new THREE.Mesh(
+        new THREE.ShapeGeometry(quarterGlassShape, 16),
+        glassMaterial,
+      );
+      quarterGlass.position.z = side * 0.825;
+      car.add(quarterGlass);
     }
 
     // ---------------------------------------------------------------- Hood
     const hood = new THREE.Group();
-    hood.position.set(0.55, 1.04, 0);
+    hood.position.set(0.96, 0.98, 0);
     car.add(hood);
-    const hoodPanel = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.06, 1.7), makeBodyMaterial());
-    hoodPanel.position.set(0.475, 0, 0);
-    hoodPanel.castShadow = true;
+    const hoodPanel = roundedBox(1.05, 0.075, 1.46, 0.04, makeBodyMaterial(0x184a74), undefined, 5);
+    hoodPanel.position.set(0.5, -0.045, 0);
+    hoodPanel.rotation.z = -0.12;
     addPartMesh(hood, 'hood', hoodPanel);
+    const hoodLiner = roundedBox(0.86, 0.02, 1.28, 0.01, trimMaterial);
+    hoodLiner.position.set(0.5, -0.09, 0);
+    hoodLiner.rotation.z = -0.12;
+    hood.add(hoodLiner);
 
     // ---------------------------------------------------------------- Doors
-    const leftDoor = new THREE.Group();
-    leftDoor.position.set(0.25, 0.9, 0.93);
-    car.add(leftDoor);
-    const leftDoorPanel = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.5, 0.05), makeBodyMaterial());
-    leftDoorPanel.position.set(-0.5, 0, 0);
-    leftDoorPanel.castShadow = true;
-    addPartMesh(leftDoor, 'leftDoor', leftDoorPanel);
-    const leftDoorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.26, 0.03), glassMaterial);
-    leftDoorGlass.position.set(-0.5, 0.16, 0.03);
-    addPartMesh(leftDoor, 'leftDoor', leftDoorGlass);
+    const makeDoor = (side: 1 | -1): THREE.Group => {
+      const door = new THREE.Group();
+      door.position.set(0.68, 0.86, side * 0.845);
+      car.add(door);
+      const panel = roundedBox(
+        0.96,
+        0.52,
+        0.07,
+        0.03,
+        makeBodyMaterial(0x184a74),
+        undefined,
+        5,
+      );
+      panel.position.set(-0.48, -0.25, 0);
+      addPartMesh(door, side === 1 ? 'leftDoor' : 'rightDoor', panel);
+      const doorGlassMaterial = glassMaterial.clone();
+      glassMaterials.push(doorGlassMaterial);
+      const doorGlass = new THREE.Mesh(
+        new THREE.ShapeGeometry(
+          sideWindowShape([
+            [0, 0],
+            [-0.2, 0.56],
+            [-0.72, 0.56],
+            [-0.93, 0],
+          ]),
+          16,
+        ),
+        doorGlassMaterial,
+      );
+      doorGlass.position.z = -side * 0.02;
+      addPartMesh(door, side === 1 ? 'leftDoor' : 'rightDoor', doorGlass);
+      const handle = roundedBox(0.15, 0.035, 0.035, 0.012, trimMaterial);
+      handle.position.set(-0.78, -0.04, side * 0.045);
+      door.add(handle);
+      const mirrorArm = beamBetween(
+        [-0.18, 0.17, side * 0.05],
+        [-0.22, 0.2, side * 0.2],
+        0.018,
+        trimMaterial,
+      );
+      door.add(mirrorArm);
+      const mirror = roundedBox(
+        0.18,
+        0.1,
+        0.09,
+        0.035,
+        makeBodyMaterial(0x184a74),
+        side === 1 ? 'leftDoor' : 'rightDoor',
+        4,
+      );
+      mirror.position.set(-0.23, 0.21, side * 0.22);
+      door.add(mirror);
+      return door;
+    };
 
-    const rightDoor = new THREE.Group();
-    rightDoor.position.set(0.25, 0.9, -0.93);
-    car.add(rightDoor);
-    const rightDoorPanel = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.5, 0.05), makeBodyMaterial());
-    rightDoorPanel.position.set(-0.5, 0, 0);
-    rightDoorPanel.castShadow = true;
-    addPartMesh(rightDoor, 'rightDoor', rightDoorPanel);
-    const rightDoorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.26, 0.03), glassMaterial);
-    rightDoorGlass.position.set(-0.5, 0.16, -0.03);
-    addPartMesh(rightDoor, 'rightDoor', rightDoorGlass);
+    const leftDoor = makeDoor(1);
+    const rightDoor = makeDoor(-1);
 
-    // ---------------------------------------------------------------- Trunk
-    const trunk = new THREE.Group();
-    trunk.position.set(-1.0, 1.04, 0);
-    car.add(trunk);
-    const trunkPanel = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.06, 1.7), makeBodyMaterial(0x18395f));
-    trunkPanel.position.set(-0.475, 0, 0);
-    trunkPanel.castShadow = true;
-    addPartMesh(trunk, 'trunk', trunkPanel);
-
-    // ---------------------------------------------------------------- Engine bay
-    const engineBlock = box(0.75, 0.32, 0.85, makeMaterial(0x374151, 0.55, 0.55), 'engineBlock');
-    engineBlock.position.set(0.95, 0.74, 0);
-    car.add(engineBlock);
-
-    const valveCover = box(0.7, 0.08, 0.8, makeMaterial(0x64748b, 0.75, 0.35), 'valveCover');
-    valveCover.position.set(0.95, 0.94, 0);
-    car.add(valveCover);
-
-    const sparkMaterial = makeMaterial(0xe5e7eb, 0.2, 0.4);
-    for (const z of [-0.3, -0.1, 0.1, 0.3]) {
-      const plug = cylinder(0.035, 0.035, 0.08, sparkMaterial, 'sparkPlug', 12);
-      plug.position.set(0.95, 0.98, z);
-      car.add(plug);
+    // Rear door skins remain closed but give the five-door silhouette.
+    for (const side of [1, -1]) {
+      const rearDoor = roundedBox(0.82, 0.5, 0.05, 0.025, makeBodyMaterial(0x184a74), undefined, 5);
+      rearDoor.position.set(-0.72, 0.66, side * 0.835);
+      car.add(rearDoor);
+      const rearHandle = roundedBox(0.14, 0.03, 0.03, 0.01, trimMaterial);
+      rearHandle.position.set(-0.98, 0.88, side * 0.862);
+      car.add(rearHandle);
     }
 
-    // ------------------------------------------- Animated engine internals
-    const pistonZs = [-0.3, -0.1, 0.1, 0.3];
+    // ---------------------------------------------------------------- Hatch
+    const trunk = new THREE.Group();
+    trunk.position.set(-1.34, 1.46, 0);
+    car.add(trunk);
+    const hatchLower = roundedBox(0.42, 0.07, 1.36, 0.03, makeBodyMaterial(0x184a74), undefined, 5);
+    hatchLower.position.set(-0.585, -0.705, 0);
+    hatchLower.rotation.z = 1.25;
+    addPartMesh(trunk, 'trunk', hatchLower);
+    const hatchGlassMaterial = glassMaterial.clone();
+    glassMaterials.push(hatchGlassMaterial);
+    const hatchGlass = new THREE.Mesh(
+      new THREE.BoxGeometry(0.72, 0.018, 1.22),
+      hatchGlassMaterial,
+    );
+    hatchGlass.position.set(-0.26, -0.255, 0);
+    hatchGlass.rotation.z = Math.atan2(-0.51, -0.52);
+    addPartMesh(trunk, 'trunk', hatchGlass);
+    const rearWiper = roundedBox(0.03, 0.02, 0.52, 0.008, trimMaterial);
+    rearWiper.position.set(-0.46, -0.39, -0.18);
+    rearWiper.rotation.z = 0.34;
+    trunk.add(rearWiper);
+    const roofSpoiler = roundedBox(0.18, 0.035, 1.38, 0.015, makeBodyMaterial(0x184a74));
+    roofSpoiler.position.set(-1.4, 1.49, 0);
+    car.add(roofSpoiler);
+
+    // ---------------------------------------------------------------- Bumpers
+    const frontBumper = roundedBox(0.22, 0.42, 1.66, 0.09, makeBodyMaterial(0x184a74), undefined, 5);
+    frontBumper.position.set(2.02, 0.48, 0);
+    car.add(frontBumper);
+    const rearBumper = roundedBox(0.2, 0.38, 1.64, 0.08, makeBodyMaterial(0x184a74), undefined, 5);
+    rearBumper.position.set(-2.02, 0.48, 0);
+    car.add(rearBumper);
+
+    const lowerGrille = roundedBox(0.04, 0.17, 0.92, 0.03, trimMaterial);
+    lowerGrille.position.set(2.14, 0.42, 0);
+    car.add(lowerGrille);
+    for (let i = 0; i < 5; i += 1) {
+      const slat = box(0.018, 0.018, 0.82, silverMaterial);
+      slat.position.set(2.165, 0.37 + i * 0.03, 0);
+      car.add(slat);
+    }
+    const upperGrille = roundedBox(0.035, 0.075, 0.7, 0.015, trimMaterial);
+    upperGrille.position.set(2.145, 0.64, 0);
+    car.add(upperGrille);
+    const chromeBar = roundedBox(0.025, 0.025, 0.74, 0.01, silverMaterial);
+    chromeBar.position.set(2.165, 0.68, 0);
+    car.add(chromeBar);
+
+    const headlightMaterials: THREE.MeshStandardMaterial[] = [];
+    const indicatorMaterials: THREE.MeshStandardMaterial[] = [];
+    for (const side of [1, -1]) {
+      const housing = roundedBox(0.1, 0.15, 0.38, 0.035, trimMaterial);
+      housing.position.set(2.06, 0.75, side * 0.59);
+      car.add(housing);
+      const lensMaterial = new THREE.MeshStandardMaterial({
+        color: 0xdbeafe,
+        metalness: 0.35,
+        roughness: 0.12,
+        emissive: 0xfff1c1,
+        emissiveIntensity: 0.02,
+        transparent: true,
+        opacity: 0.9,
+      });
+      headlightMaterials.push(lensMaterial);
+      const lens = roundedBox(0.045, 0.1, 0.32, 0.025, lensMaterial);
+      lens.position.set(2.115, 0.75, side * 0.59);
+      car.add(lens);
+      const indicatorMaterial = new THREE.MeshStandardMaterial({
+        color: 0xf59e0b,
+        metalness: 0.25,
+        roughness: 0.3,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 0.05,
+      });
+      indicatorMaterials.push(indicatorMaterial);
+      const indicator = roundedBox(0.04, 0.075, 0.11, 0.02, indicatorMaterial);
+      indicator.position.set(2.12, 0.65, side * 0.76);
+      car.add(indicator);
+
+      const tailMaterial = new THREE.MeshStandardMaterial({
+        color: 0x7f1d1d,
+        metalness: 0.25,
+        roughness: 0.3,
+        emissive: 0xef4444,
+        emissiveIntensity: 0.08,
+      });
+      const tail = roundedBox(0.045, 0.26, 0.22, 0.025, tailMaterial);
+      tail.position.set(-2.1, 0.78, side * 0.62);
+      car.add(tail);
+      const rearIndicatorMaterial = indicatorMaterial.clone();
+      indicatorMaterials.push(rearIndicatorMaterial);
+      const rearIndicator = roundedBox(0.04, 0.1, 0.16, 0.02, rearIndicatorMaterial);
+      rearIndicator.position.set(-2.105, 0.61, side * 0.68);
+      car.add(rearIndicator);
+    }
+
+    const headlightGlow = new THREE.PointLight(0xffe9b0, 0, 7, 2);
+    headlightGlow.position.set(2.45, 0.65, 0);
+    car.add(headlightGlow);
+
+    const frontPlate = roundedBox(0.025, 0.1, 0.38, 0.012, makeMaterial(0xdbeafe, 0.1, 0.5));
+    frontPlate.position.set(2.165, 0.39, 0);
+    car.add(frontPlate);
+    const rearPlate = roundedBox(0.025, 0.1, 0.38, 0.012, makeMaterial(0xdbeafe, 0.1, 0.5));
+    rearPlate.position.set(-2.125, 0.44, 0);
+    car.add(rearPlate);
+
+    // ---------------------------------------------------------------- Engine bay
+    const engineBlock = roundedBox(
+      0.46,
+      0.34,
+      0.5,
+      0.035,
+      makeMaterial(0x4a5563, 0.68, 0.42),
+      'engineBlock',
+      5,
+    );
+    engineBlock.position.set(1.22, 0.7, 0.02);
+    car.add(engineBlock);
+    for (const z of [-0.19, -0.06, 0.07, 0.2]) {
+      const rib = box(0.02, 0.24, 0.035, darkMetalMaterial);
+      rib.position.set(1.46, 0.69, z);
+      car.add(rib);
+    }
+
+    const valveCover = roundedBox(
+      0.42,
+      0.12,
+      0.48,
+      0.03,
+      makeMaterial(0x9aa6b2, 0.82, 0.3),
+      'valveCover',
+      5,
+    );
+    valveCover.position.set(1.22, 0.92, 0.02);
+    car.add(valveCover);
+    for (let i = 0; i < 4; i += 1) {
+      const coil = cylinder(
+        0.034,
+        0.038,
+        0.105,
+        makeMaterial(0x1f2937, 0.2, 0.65),
+        'sparkPlug',
+        12,
+      );
+      coil.position.set(1.18, 1.0, -0.18 + i * 0.12);
+      car.add(coil);
+      const coilTop = cylinder(0.025, 0.025, 0.025, makeMaterial(0xb91c1c, 0.25, 0.4), 'sparkPlug', 10);
+      coilTop.position.set(1.18, 1.065, -0.18 + i * 0.12);
+      car.add(coilTop);
+    }
+
+    const fillerCap = cylinder(
+      0.057,
+      0.062,
+      0.045,
+      makeMaterial(0xfacc15, 0.35, 0.4),
+      'oilFillerCap',
+      18,
+    );
+    fillerCap.position.set(1.35, 1.0, 0.16);
+    car.add(fillerCap);
+    const fillerNeck = cylinder(0.04, 0.04, 0.035, trimMaterial);
+    fillerNeck.position.set(1.35, 0.975, 0.16);
+    car.add(fillerNeck);
+
+    const dipstickTube = cylinder(0.013, 0.013, 0.25, makeMaterial(0xfacc15, 0.3, 0.5), 'dipstick', 10);
+    dipstickTube.position.set(1.06, 0.86, -0.26);
+    dipstickTube.rotation.z = -0.12;
+    car.add(dipstickTube);
+    const dipstickHandle = new THREE.Mesh(
+      new THREE.TorusGeometry(0.045, 0.012, 8, 18),
+      makeMaterial(0xfacc15, 0.3, 0.5),
+    );
+    dipstickHandle.rotation.x = Math.PI / 2;
+    dipstickHandle.position.set(1.04, 0.99, -0.26);
+    addPartMesh(car, 'dipstick', dipstickHandle);
+
+    const oilFilter = cylinder(
+      0.086,
+      0.086,
+      0.17,
+      makeMaterial(0x1d4ed8, 0.4, 0.45),
+      'oilFilter',
+      24,
+    );
+    oilFilter.rotation.z = Math.PI / 2;
+    oilFilter.position.set(1.47, 0.58, 0.2);
+    car.add(oilFilter);
+    const filterBase = cylinder(0.07, 0.07, 0.03, darkMetalMaterial);
+    filterBase.rotation.z = Math.PI / 2;
+    filterBase.position.set(1.39, 0.58, 0.2);
+    car.add(filterBase);
+
+    const oilPan = roundedBox(
+      0.4,
+      0.13,
+      0.44,
+      0.025,
+      makeMaterial(0x1f2937, 0.5, 0.6),
+      'oilPan',
+      4,
+    );
+    oilPan.position.set(1.22, 0.48, 0.02);
+    car.add(oilPan);
+    const drainPlug = cylinder(
+      0.037,
+      0.037,
+      0.045,
+      makeMaterial(0xb45309, 0.65, 0.4),
+      'oilDrainPlug',
+      12,
+    );
+    drainPlug.position.set(1.3, 0.405, 0.1);
+    car.add(drainPlug);
+    const drainWasher = new THREE.Mesh(
+      new THREE.TorusGeometry(0.038, 0.008, 6, 14),
+      silverMaterial,
+    );
+    drainWasher.rotation.x = Math.PI / 2;
+    drainWasher.position.set(1.3, 0.425, 0.1);
+    car.add(drainWasher);
+
+    // Animated four-cylinder internals, visible through X-ray or exploded view.
+    const pistonZs = [-0.18, -0.06, 0.06, 0.18];
     const pistonMeshes: THREE.Mesh[] = [];
-    const pistonMaterial = makeMaterial(0xd1d5db, 0.82, 0.24);
     for (const z of pistonZs) {
-      const piston = cylinder(0.085, 0.085, 0.07, pistonMaterial.clone(), 'pistons', 18);
-      piston.position.set(0.95, 0.9, z);
+      const piston = cylinder(
+        0.078,
+        0.078,
+        0.065,
+        makeMaterial(0xd1d5db, 0.82, 0.24),
+        'pistons',
+        18,
+      );
+      piston.position.set(1.22, 0.76, z);
       car.add(piston);
       pistonMeshes.push(piston);
     }
-
     const valveMeshes: THREE.Mesh[] = [];
-    const valveMaterial = makeMaterial(0x94a3b8, 0.85, 0.28);
     for (const z of pistonZs) {
-      for (const dz of [-0.055, 0.055]) {
-        const valve = cylinder(0.014, 0.014, 0.085, valveMaterial.clone(), 'valves', 10);
-        valve.position.set(0.95, 0.945, z + dz);
+      for (const dz of [-0.045, 0.045]) {
+        const valve = cylinder(
+          0.012,
+          0.012,
+          0.075,
+          makeMaterial(0x94a3b8, 0.85, 0.28),
+          'valves',
+          10,
+        );
+        valve.position.set(1.22, 0.89, z + dz);
         car.add(valve);
         valveMeshes.push(valve);
       }
     }
-
     const crankGroup = new THREE.Group();
-    crankGroup.position.set(1.33, 0.6, 0);
+    crankGroup.position.set(1.46, 0.56, 0.02);
     const crankPulley = cylinder(
-      0.085,
-      0.085,
+      0.08,
+      0.08,
       0.035,
       makeMaterial(0x475569, 0.85, 0.25),
       'crankshaft',
@@ -472,391 +887,663 @@ export default function WorkshopScene({
     crankPulley.rotation.z = Math.PI / 2;
     crankGroup.add(crankPulley);
     for (const z of pistonZs) {
-      const throwArm = box(0.025, 0.11, 0.045, makeMaterial(0x64748b, 0.8, 0.3), 'crankshaft');
-      throwArm.position.set(0.012, 0.045, z * 0.55);
+      const throwArm = box(0.024, 0.11, 0.04, makeMaterial(0x64748b, 0.8, 0.3), 'crankshaft');
+      throwArm.position.set(0.01, 0.04, z);
       crankGroup.add(throwArm);
     }
     car.add(crankGroup);
 
-    const fillerCap = cylinder(0.07, 0.07, 0.045, makeMaterial(0xfacc15, 0.4, 0.4), 'oilFillerCap', 16);
-    fillerCap.position.set(0.78, 1.0, 0.28);
-    car.add(fillerCap);
-
-    const dipstickTube = cylinder(
-      0.012,
-      0.012,
-      0.42,
-      makeMaterial(0xfacc15, 0.3, 0.5),
-      'dipstick',
-      10,
+    const transmission = roundedBox(
+      0.3,
+      0.28,
+      0.38,
+      0.03,
+      makeMaterial(0x2d3748, 0.55, 0.52),
+      'transmission',
+      4,
     );
-    dipstickTube.position.set(0.55, 0.9, -0.3);
-    car.add(dipstickTube);
-    const dipstickHandle = new THREE.Mesh(
-      new THREE.TorusGeometry(0.045, 0.012, 8, 16),
-      makeMaterial(0xfacc15, 0.3, 0.5),
-    );
-    dipstickHandle.rotation.x = Math.PI / 2;
-    dipstickHandle.position.set(0.55, 1.12, -0.3);
-    addPartMesh(car, 'dipstick', dipstickHandle);
+    transmission.position.set(0.86, 0.54, -0.06);
+    car.add(transmission);
 
-    const oilFilter = cylinder(
-      0.12,
-      0.12,
+    // Battery, terminals and cables.
+    const battery = roundedBox(
+      0.34,
       0.22,
-      makeMaterial(0x1d4ed8, 0.45, 0.45),
-      'oilFilter',
-      24,
+      0.24,
+      0.025,
+      makeMaterial(0x111827, 0.35, 0.65),
+      'battery',
+      4,
     );
-    oilFilter.rotation.z = Math.PI / 2;
-    oilFilter.position.set(1.28, 0.68, 0.3);
-    car.add(oilFilter);
-
-    const oilPan = box(0.6, 0.16, 0.7, makeMaterial(0x1f2937, 0.5, 0.6), 'oilPan');
-    oilPan.position.set(0.95, 0.52, 0);
-    car.add(oilPan);
-
-    const drainPlug = cylinder(0.045, 0.045, 0.04, makeMaterial(0xb45309, 0.6, 0.45), 'oilDrainPlug', 12);
-    drainPlug.position.set(0.95, 0.41, 0.1);
-    car.add(drainPlug);
-
-    const battery = box(0.38, 0.22, 0.24, makeMaterial(0x111827, 0.35, 0.65), 'battery');
-    battery.position.set(0.66, 0.82, 0.62);
+    battery.position.set(0.78, 0.78, 0.56);
     car.add(battery);
-    const batteryPost = cylinder(0.035, 0.035, 0.06, makeMaterial(0xef4444, 0.4, 0.4), 'batteryPositive', 14);
-    batteryPost.position.set(0.76, 0.96, 0.62);
-    car.add(batteryPost);
+    const batteryLid = roundedBox(0.32, 0.025, 0.22, 0.012, makeMaterial(0x1e3a5f, 0.3, 0.55));
+    batteryLid.position.set(0.78, 0.895, 0.56);
+    car.add(batteryLid);
+    const batteryPositive = cylinder(
+      0.031,
+      0.031,
+      0.06,
+      makeMaterial(0xdc2626, 0.45, 0.4),
+      'batteryPositive',
+      14,
+    );
+    batteryPositive.position.set(0.86, 0.925, 0.56);
+    car.add(batteryPositive);
     const batteryNegative = cylinder(
-      0.035,
-      0.035,
+      0.031,
+      0.031,
       0.06,
       makeMaterial(0x0f172a, 0.4, 0.4),
       'batteryNegative',
       14,
     );
-    batteryNegative.position.set(0.56, 0.96, 0.62);
+    batteryNegative.position.set(0.7, 0.925, 0.56);
     car.add(batteryNegative);
+    const positiveClamp = roundedBox(0.08, 0.02, 0.07, 0.01, silverMaterial);
+    positiveClamp.position.set(0.86, 0.955, 0.56);
+    car.add(positiveClamp);
+    const negativeClamp = roundedBox(0.08, 0.02, 0.07, 0.01, silverMaterial);
+    negativeClamp.position.set(0.7, 0.955, 0.56);
+    car.add(negativeClamp);
+    car.add(
+      tubeThrough(
+        [
+          [0.86, 0.96, 0.56],
+          [1.0, 0.98, 0.5],
+          [1.24, 0.9, 0.38],
+          [1.42, 0.78, 0.3],
+        ],
+        0.016,
+        makeMaterial(0x991b1b, 0.2, 0.65),
+      ),
+    );
+    car.add(
+      tubeThrough(
+        [
+          [0.7, 0.95, 0.56],
+          [0.63, 0.78, 0.52],
+          [0.7, 0.52, 0.32],
+          [0.9, 0.46, 0.1],
+        ],
+        0.015,
+        makeMaterial(0x111827, 0.2, 0.75),
+      ),
+    );
 
+    // Starter motor and solenoid, reachable below the battery.
     const starterCase = cylinder(
-      0.13,
-      0.13,
-      0.32,
+      0.095,
+      0.095,
+      0.24,
       makeMaterial(0x374151, 0.6, 0.45),
       'starterCase',
       20,
     );
     starterCase.rotation.z = Math.PI / 2;
-    starterCase.position.set(0.9, 0.55, -0.55);
+    starterCase.position.set(1.05, 0.48, 0.4);
     car.add(starterCase);
     const starterNose = cylinder(
-      0.085,
-      0.085,
-      0.14,
+      0.06,
+      0.06,
+      0.1,
       makeMaterial(0x4b5563, 0.6, 0.45),
       'starter',
       16,
     );
     starterNose.rotation.z = Math.PI / 2;
-    starterNose.position.set(0.7, 0.55, -0.55);
+    starterNose.position.set(0.9, 0.48, 0.4);
     car.add(starterNose);
-    const solenoid = box(0.14, 0.11, 0.14, makeMaterial(0x1f2937, 0.5, 0.5), 'starterSolenoid');
-    solenoid.position.set(0.9, 0.73, -0.55);
-    car.add(solenoid);
+    const starterSolenoid = roundedBox(
+      0.13,
+      0.1,
+      0.12,
+      0.02,
+      makeMaterial(0x1f2937, 0.5, 0.5),
+      'starterSolenoid',
+      4,
+    );
+    starterSolenoid.position.set(1.04, 0.63, 0.4);
+    car.add(starterSolenoid);
     const solenoidStud = cylinder(
-      0.025,
-      0.025,
-      0.06,
+      0.022,
+      0.022,
+      0.055,
       makeMaterial(0xf59e0b, 0.5, 0.4),
       'starterSolenoid',
       10,
     );
-    solenoidStud.position.set(0.9, 0.82, -0.55);
+    solenoidStud.position.set(1.04, 0.705, 0.4);
     car.add(solenoidStud);
 
+    // Alternator with pulley and B+ stud.
     const alternatorCase = cylinder(
-      0.16,
-      0.16,
-      0.3,
+      0.115,
+      0.115,
+      0.22,
       makeMaterial(0x9ca3af, 0.85, 0.3),
       'alternatorCase',
       24,
     );
     alternatorCase.rotation.z = Math.PI / 2;
-    alternatorCase.position.set(1.15, 0.75, -0.45);
+    alternatorCase.position.set(1.57, 0.66, 0.32);
     car.add(alternatorCase);
     const alternatorPulley = cylinder(
-      0.09,
-      0.09,
-      0.07,
+      0.075,
+      0.075,
+      0.045,
       makeMaterial(0x374151, 0.7, 0.35),
       'alternator',
       18,
     );
     alternatorPulley.rotation.z = Math.PI / 2;
-    alternatorPulley.position.set(1.34, 0.75, -0.45);
+    alternatorPulley.position.set(1.7, 0.66, 0.32);
     car.add(alternatorPulley);
     const alternatorStud = cylinder(
-      0.028,
-      0.028,
-      0.08,
+      0.026,
+      0.026,
+      0.07,
       makeMaterial(0xf59e0b, 0.6, 0.35),
       'alternatorBPlus',
       12,
     );
-    alternatorStud.position.set(1.15, 0.96, -0.35);
+    alternatorStud.position.set(1.57, 0.81, 0.38);
     car.add(alternatorStud);
+    const accessoryBelt = new THREE.Mesh(
+      new THREE.TorusGeometry(0.14, 0.012, 6, 26),
+      rubberMaterial,
+    );
+    accessoryBelt.position.set(1.62, 0.64, 0.28);
+    accessoryBelt.rotation.y = Math.PI / 2;
+    car.add(accessoryBelt);
 
-    const radiator = box(0.12, 0.55, 1.5, makeMaterial(0x111827, 0.35, 0.7), 'radiator');
-    radiator.position.set(1.78, 0.72, 0);
+    // Air intake, radiator, fan, coolant hoses and reservoir.
+    const airBox = roundedBox(
+      0.34,
+      0.18,
+      0.32,
+      0.03,
+      makeMaterial(0x1f2937, 0.3, 0.7),
+      'airFilterBox',
+      4,
+    );
+    airBox.position.set(1.1, 0.82, -0.5);
+    car.add(airBox);
+    const airLid = roundedBox(0.36, 0.04, 0.34, 0.015, makeMaterial(0x374151, 0.3, 0.7), 'airFilterBox');
+    airLid.position.set(1.1, 0.93, -0.5);
+    car.add(airLid);
+    car.add(
+      tubeThrough(
+        [
+          [1.26, 0.86, -0.5],
+          [1.4, 0.86, -0.38],
+          [1.45, 0.83, -0.18],
+          [1.4, 0.82, -0.06],
+        ],
+        0.045,
+        rubberMaterial,
+        'airFilterBox',
+      ),
+    );
+
+    const radiator = roundedBox(
+      0.1,
+      0.52,
+      1.22,
+      0.025,
+      makeMaterial(0x111827, 0.35, 0.7),
+      'radiator',
+      4,
+    );
+    radiator.position.set(1.83, 0.67, 0);
     car.add(radiator);
-    for (let i = 0; i < 7; i += 1) {
-      const fin = box(0.02, 0.5, 0.04, makeMaterial(0x374151, 0.4, 0.7), 'radiator');
-      fin.position.set(1.72, 0.72, -0.6 + i * 0.2);
+    for (let i = 0; i < 9; i += 1) {
+      const fin = box(0.02, 0.44, 0.035, makeMaterial(0x475569, 0.45, 0.65), 'radiator');
+      fin.position.set(1.77, 0.67, -0.5 + i * 0.125);
       car.add(fin);
     }
+    const radiatorCap = cylinder(0.035, 0.035, 0.035, makeMaterial(0x9ca3af, 0.6, 0.4), 'radiator', 12);
+    radiatorCap.position.set(1.83, 0.95, 0.44);
+    car.add(radiatorCap);
 
-    const airBox = box(0.45, 0.18, 0.4, makeMaterial(0x1f2937, 0.3, 0.7), 'airFilterBox');
-    airBox.position.set(1.05, 0.88, 0.5);
-    car.add(airBox);
-    const airLid = box(0.47, 0.04, 0.42, makeMaterial(0x374151, 0.3, 0.7), 'airFilterBox');
-    airLid.position.set(1.05, 0.98, 0.5);
-    car.add(airLid);
+    const fan = new THREE.Group();
+    fan.position.set(1.745, 0.67, 0);
+    car.add(fan);
+    const fanHub = cylinder(0.045, 0.045, 0.035, darkMetalMaterial);
+    fanHub.rotation.z = Math.PI / 2;
+    fan.add(fanHub);
+    for (let i = 0; i < 7; i += 1) {
+      const bladeGroup = new THREE.Group();
+      bladeGroup.rotation.x = (i / 7) * Math.PI * 2;
+      const blade = box(0.02, 0.23, 0.085, darkMetalMaterial);
+      blade.position.y = 0.13;
+      blade.rotation.y = 0.24;
+      bladeGroup.add(blade);
+      fan.add(bladeGroup);
+    }
 
-    const masterCylinder = cylinder(
-      0.08,
-      0.08,
-      0.3,
-      makeMaterial(0x94a3b8, 0.6, 0.4),
+    car.add(
+      tubeThrough(
+        [
+          [1.83, 0.88, 0.28],
+          [1.68, 0.92, 0.2],
+          [1.48, 0.89, 0.16],
+          [1.38, 0.86, 0.08],
+        ],
+        0.036,
+        makeMaterial(0x111827, 0.1, 0.8),
+        'radiator',
+      ),
+    );
+    car.add(
+      tubeThrough(
+        [
+          [1.83, 0.5, 0.33],
+          [1.62, 0.52, 0.28],
+          [1.42, 0.56, 0.18],
+          [1.33, 0.6, 0.08],
+        ],
+        0.034,
+        makeMaterial(0x111827, 0.1, 0.8),
+        'radiator',
+      ),
+    );
+    const coolantReservoir = roundedBox(
+      0.18,
+      0.17,
+      0.18,
+      0.03,
+      new THREE.MeshStandardMaterial({
+        color: 0xcfd8e3,
+        metalness: 0.15,
+        roughness: 0.3,
+        transparent: true,
+        opacity: 0.78,
+      }),
+    );
+    coolantReservoir.position.set(1.6, 0.88, 0.55);
+    car.add(coolantReservoir);
+    const coolantCap = cylinder(0.04, 0.04, 0.035, makeMaterial(0xfacc15, 0.4, 0.45), undefined, 12);
+    coolantCap.position.set(1.6, 0.98, 0.55);
+    car.add(coolantCap);
+
+    const fuseBox = roundedBox(0.23, 0.1, 0.2, 0.02, makeMaterial(0x111827, 0.3, 0.6));
+    fuseBox.position.set(0.84, 0.83, -0.58);
+    car.add(fuseBox);
+    const fuseLid = roundedBox(0.21, 0.025, 0.18, 0.01, makeMaterial(0x334155, 0.25, 0.6));
+    fuseLid.position.set(0.84, 0.89, -0.58);
+    car.add(fuseLid);
+    const ecu = roundedBox(0.18, 0.055, 0.25, 0.015, makeMaterial(0x64748b, 0.7, 0.4));
+    ecu.position.set(0.88, 0.86, 0.2);
+    car.add(ecu);
+
+    const brakeMaster = cylinder(
+      0.06,
+      0.06,
+      0.26,
+      makeMaterial(0x94a3b8, 0.65, 0.4),
       'brakeMasterCylinder',
       18,
     );
-    masterCylinder.rotation.z = Math.PI / 2;
-    masterCylinder.position.set(-0.2, 0.95, 0.45);
-    car.add(masterCylinder);
-    const brakeReservoir = box(0.18, 0.15, 0.16, makeMaterial(0xd1d5db, 0.2, 0.5), 'brakeMasterCylinder');
-    brakeReservoir.position.set(-0.2, 1.1, 0.45);
+    brakeMaster.rotation.z = Math.PI / 2;
+    brakeMaster.position.set(0.89, 0.92, -0.34);
+    car.add(brakeMaster);
+    const brakeReservoir = roundedBox(
+      0.16,
+      0.12,
+      0.12,
+      0.02,
+      makeMaterial(0xdbe4ee, 0.15, 0.45),
+      'brakeMasterCylinder',
+      4,
+    );
+    brakeReservoir.position.set(0.89, 1.02, -0.34);
     car.add(brakeReservoir);
 
-    const caliper = box(0.12, 0.18, 0.12, makeMaterial(0xdc2626, 0.4, 0.5), 'brakeCaliper');
-    caliper.position.set(1.35, 0.36, 0.98);
-    car.add(caliper);
-
-    const strut = cylinder(
-      0.075,
-      0.075,
-      0.5,
-      makeMaterial(0xf59e0b, 0.5, 0.45),
-      'suspensionStrut',
-      16,
+    car.add(
+      tubeThrough(
+        [
+          [0.84, 0.86, -0.48],
+          [0.98, 0.9, -0.32],
+          [1.18, 0.94, -0.18],
+          [1.35, 0.94, 0.06],
+        ],
+        0.016,
+        rubberMaterial,
+      ),
     );
-    strut.position.set(-1.35, 0.6, 0.9);
-    car.add(strut);
 
-    const transmission = box(0.5, 0.32, 0.5, makeMaterial(0x1f2937, 0.5, 0.55), 'transmission');
-    transmission.position.set(-0.5, 0.55, 0);
-    car.add(transmission);
+    // ---------------------------------------------------------------- Wheels and brakes
+    const wheels: THREE.Group[] = [];
+    const wheelDefinitions: Array<[number, number, 1 | -1]> = [
+      [1.33, 0.32, 1],
+      [1.33, 0.32, -1],
+      [-1.25, 0.32, 1],
+      [-1.25, 0.32, -1],
+    ];
+    const caliperMaterial = makeMaterial(0xb91c1c, 0.4, 0.45);
+    const strutMaterial = makeMaterial(0xca8a04, 0.55, 0.45);
+    for (const [axleX, axleY, side] of wheelDefinitions) {
+      const wheel = new THREE.Group();
+      wheel.position.set(axleX, axleY, side * 0.8);
+      car.add(wheel);
+      wheels.push(wheel);
+
+      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.2, 32), rubberMaterial);
+      tire.rotation.x = Math.PI / 2;
+      tire.castShadow = true;
+      tire.receiveShadow = true;
+      wheel.add(tire);
+
+      const rimBarrel = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.195, 0.195, 0.18, 24, 1, true),
+        new THREE.MeshStandardMaterial({
+          color: 0x94a3b8,
+          metalness: 0.85,
+          roughness: 0.3,
+          side: THREE.DoubleSide,
+        }),
+      );
+      rimBarrel.rotation.x = Math.PI / 2;
+      wheel.add(rimBarrel);
+
+      const rimLip = new THREE.Mesh(new THREE.TorusGeometry(0.195, 0.022, 8, 28), silverMaterial);
+      rimLip.position.z = side * 0.085;
+      wheel.add(rimLip);
+
+      for (let i = 0; i < 5; i += 1) {
+        const spokeGeometry = new THREE.BoxGeometry(0.045, 0.16, 0.035);
+        spokeGeometry.translate(0, 0.09, 0);
+        const spoke = new THREE.Mesh(spokeGeometry, silverMaterial);
+        spoke.rotation.z = (i / 5) * Math.PI * 2;
+        spoke.position.z = side * 0.075;
+        wheel.add(spoke);
+      }
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.045, 16), darkMetalMaterial);
+      hub.rotation.x = Math.PI / 2;
+      hub.position.z = side * 0.085;
+      wheel.add(hub);
+
+      const brakeDisc = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.195, 0.195, 0.025, 28),
+        new THREE.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.9, roughness: 0.28 }),
+      );
+      brakeDisc.rotation.x = Math.PI / 2;
+      brakeDisc.position.set(axleX, axleY, side * 0.7);
+      car.add(brakeDisc);
+
+      const caliper = roundedBox(0.09, 0.17, 0.1, 0.025, caliperMaterial, 'brakeCaliper', 4);
+      caliper.position.set(axleX + 0.12, axleY + 0.1, side * 0.7);
+      car.add(caliper);
+
+      const archTrim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.43, 0.022, 8, 32, Math.PI),
+        trimMaterial,
+      );
+      archTrim.position.set(axleX, axleY, side * 0.825);
+      car.add(archTrim);
+
+      const strut = cylinder(0.045, 0.045, 0.4, strutMaterial, 'suspensionStrut', 14);
+      strut.position.set(axleX, 0.62, side * 0.6);
+      car.add(strut);
+      const strutRod = cylinder(0.02, 0.02, 0.22, silverMaterial);
+      strutRod.position.set(axleX, 0.82, side * 0.6);
+      car.add(strutRod);
+      const springPoints: Array<[number, number, number]> = [];
+      for (let i = 0; i <= 48; i += 1) {
+        const theta = (i / 48) * Math.PI * 8;
+        springPoints.push([
+          axleX + Math.cos(theta) * 0.072,
+          0.45 + (i / 48) * 0.34,
+          side * 0.6 + Math.sin(theta) * 0.072,
+        ]);
+      }
+      car.add(tubeThrough(springPoints, 0.011, strutMaterial, 'suspensionStrut', 48));
+    }
 
     // ---------------------------------------------------------------- Interior
-    const dashboard = box(0.25, 0.2, 1.4, makeMaterial(0x111827, 0.3, 0.6), 'dashboard');
-    dashboard.position.set(0.45, 1.05, 0);
+    const dashMaterial = makeMaterial(0x1f2937, 0.2, 0.78);
+    const dashboard = roundedBox(0.24, 0.17, 1.32, 0.04, dashMaterial, 'dashboard', 5);
+    dashboard.position.set(0.66, 1.07, 0);
     car.add(dashboard);
+    const dashTop = roundedBox(0.3, 0.055, 1.34, 0.025, dashMaterial, 'dashboard', 4);
+    dashTop.position.set(0.62, 1.145, 0);
+    car.add(dashTop);
 
-    const steeringColumn = cylinder(0.035, 0.035, 0.32, makeMaterial(0x1f2937, 0.5, 0.5), undefined, 12);
-    steeringColumn.rotation.z = Math.PI / 2;
-    steeringColumn.position.set(0.2, 1.12, 0.4);
-    car.add(steeringColumn);
-    const steeringWheel = new THREE.Mesh(
-      new THREE.TorusGeometry(0.18, 0.025, 10, 24),
-      makeMaterial(0x111827, 0.4, 0.5),
+    const instrumentHousing = roundedBox(
+      0.04,
+      0.17,
+      0.4,
+      0.015,
+      makeMaterial(0x111827, 0.2, 0.65),
+      'dashboard',
+      4,
     );
-    steeringWheel.rotation.y = Math.PI / 2;
-    steeringWheel.position.set(0.02, 1.15, 0.4);
-    addPartMesh(car, 'steeringWheel', steeringWheel);
-
-    const ignition = cylinder(0.04, 0.04, 0.04, makeMaterial(0xd1d5db, 0.6, 0.4), 'ignitionSwitch', 12);
-    ignition.rotation.x = Math.PI / 2;
-    ignition.position.set(0.33, 1.02, 0.56);
-    car.add(ignition);
-    const ignitionKey = box(0.03, 0.03, 0.08, makeMaterial(0xfacc15, 0.5, 0.4), 'ignitionSwitch');
-    ignitionKey.position.set(0.33, 1.02, 0.62);
-    car.add(ignitionKey);
-
-    for (const z of [0.38, -0.38]) {
-      const seat = box(0.5, 0.18, 0.42, makeMaterial(0x1f2937, 0.2, 0.8));
-      seat.position.set(-0.35, 0.88, z);
-      car.add(seat);
-      const seatBack = box(0.18, 0.5, 0.42, makeMaterial(0x1f2937, 0.2, 0.8));
-      seatBack.position.set(-0.62, 1.1, z);
-      seatBack.rotation.z = -0.12;
-      car.add(seatBack);
+    instrumentHousing.position.set(0.525, 1.09, 0.35);
+    car.add(instrumentHousing);
+    for (const z of [0.27, 0.43]) {
+      const gauge = cylinder(0.055, 0.055, 0.012, makeMaterial(0x0f172a, 0.25, 0.4), 'dashboard', 20);
+      gauge.rotation.z = Math.PI / 2;
+      gauge.position.set(0.5, 1.09, z);
+      car.add(gauge);
+      const needle = box(0.006, 0.04, 0.008, makeMaterial(0xf59e0b, 0.2, 0.4), 'dashboard');
+      needle.position.set(0.492, 1.105, z);
+      needle.rotation.x = 0.5;
+      car.add(needle);
     }
+
+    const screenMaterial = new THREE.MeshStandardMaterial({
+      color: 0x082f49,
+      emissive: 0x22d3ee,
+      emissiveIntensity: 0.75,
+      metalness: 0.1,
+      roughness: 0.25,
+    });
+    const centerScreen = roundedBox(0.02, 0.09, 0.28, 0.008, screenMaterial);
+    centerScreen.position.set(0.525, 1.07, -0.06);
+    car.add(centerScreen);
 
     const warningMaterial = new THREE.MeshStandardMaterial({
       color: 0x7f1d1d,
       emissive: 0xef4444,
       emissiveIntensity: 0.05,
+      metalness: 0.2,
+      roughness: 0.4,
     });
-    const warningLight = new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 12), warningMaterial);
-    warningLight.position.set(0.53, 1.12, 0.25);
-    car.add(warningLight);
+    const warningLamp = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 10), warningMaterial);
+    warningLamp.position.set(0.495, 1.135, 0.35);
+    car.add(warningLamp);
+
+    car.add(beamBetween([0.57, 1.06, 0.38], [0.36, 1.09, 0.38], 0.034, trimMaterial));
+    const steeringGroup = new THREE.Group();
+    steeringGroup.position.set(0.32, 1.1, 0.38);
+    steeringGroup.rotation.z = 0.18;
+    car.add(steeringGroup);
+    const wheelSub = new THREE.Group();
+    wheelSub.rotation.y = Math.PI / 2;
+    steeringGroup.add(wheelSub);
+    const steeringRim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.17, 0.024, 10, 28),
+      makeMaterial(0x111827, 0.2, 0.7),
+    );
+    addPartMesh(wheelSub, 'steeringWheel', steeringRim);
+    const steeringBar = roundedBox(
+      0.31,
+      0.035,
+      0.028,
+      0.012,
+      makeMaterial(0x1f2937, 0.2, 0.65),
+      'steeringWheel',
+      4,
+    );
+    addPartMesh(wheelSub, 'steeringWheel', steeringBar);
+    const steeringSpoke = roundedBox(
+      0.035,
+      0.16,
+      0.028,
+      0.012,
+      makeMaterial(0x1f2937, 0.2, 0.65),
+      'steeringWheel',
+      4,
+    );
+    steeringSpoke.position.y = -0.08;
+    addPartMesh(wheelSub, 'steeringWheel', steeringSpoke);
+    const steeringHub = cylinder(
+      0.048,
+      0.048,
+      0.035,
+      makeMaterial(0x374151, 0.4, 0.45),
+      'steeringWheel',
+      16,
+    );
+    steeringHub.rotation.x = Math.PI / 2;
+    addPartMesh(wheelSub, 'steeringWheel', steeringHub);
+
+    const ignition = cylinder(
+      0.034,
+      0.034,
+      0.055,
+      makeMaterial(0x94a3b8, 0.7, 0.35),
+      'ignitionSwitch',
+      16,
+    );
+    ignition.rotation.z = Math.PI / 2;
+    ignition.position.set(0.535, 0.96, 0.49);
+    car.add(ignition);
+    const ignitionKey = roundedBox(
+      0.04,
+      0.045,
+      0.055,
+      0.012,
+      makeMaterial(0xfacc15, 0.3, 0.5),
+      'ignitionSwitch',
+    );
+    ignitionKey.position.set(0.5, 0.96, 0.49);
+    car.add(ignitionKey);
+
+    const seatFabric = makeMaterial(0x1e293b, 0.1, 0.9);
+    for (const side of [1, -1]) {
+      const cushion = roundedBox(0.48, 0.14, 0.44, 0.04, seatFabric);
+      cushion.position.set(-0.2, 0.63, side * 0.38);
+      car.add(cushion);
+      const back = roundedBox(0.16, 0.6, 0.44, 0.04, seatFabric);
+      back.position.set(-0.5, 0.92, side * 0.38);
+      back.rotation.z = 0.1;
+      car.add(back);
+      const headrest = roundedBox(0.11, 0.18, 0.26, 0.035, seatFabric);
+      headrest.position.set(-0.56, 1.27, side * 0.38);
+      car.add(headrest);
+    }
+    const rearCushion = roundedBox(0.44, 0.14, 1.2, 0.04, seatFabric);
+    rearCushion.position.set(-0.98, 0.63, 0);
+    car.add(rearCushion);
+    const rearBack = roundedBox(0.14, 0.56, 1.2, 0.04, seatFabric);
+    rearBack.position.set(-1.22, 0.92, 0);
+    rearBack.rotation.z = 0.1;
+    car.add(rearBack);
+
+    const rearviewMirror = roundedBox(0.045, 0.075, 0.26, 0.02, trimMaterial);
+    rearviewMirror.position.set(0.42, 1.38, 0);
+    car.add(rearviewMirror);
+    car.add(beamBetween([0.42, 1.38, 0], [0.4, 1.46, 0], 0.012, trimMaterial));
 
     // ---------------------------------------------------------------- Underbody
-    const jackPoint = box(0.18, 0.06, 0.25, makeMaterial(0xfacc15, 0.4, 0.5), 'jackPoint');
-    jackPoint.position.set(0.55, 0.28, 0.9);
+    car.add(
+      tubeThrough(
+        [
+          [1.24, 0.4, -0.14],
+          [0.6, 0.35, -0.18],
+          [-0.4, 0.3, -0.2],
+          [-1.35, 0.29, -0.1],
+          [-1.62, 0.3, 0.04],
+        ],
+        0.032,
+        makeMaterial(0x475569, 0.7, 0.4),
+      ),
+    );
+    const muffler = roundedBox(0.35, 0.14, 0.22, 0.04, makeMaterial(0x64748b, 0.7, 0.35));
+    muffler.position.set(-1.78, 0.3, 0.05);
+    car.add(muffler);
+    const subframeA = box(1.1, 0.07, 0.08, darkMetalMaterial);
+    subframeA.position.set(1.2, 0.35, 0.42);
+    car.add(subframeA);
+    const subframeB = box(1.1, 0.07, 0.08, darkMetalMaterial);
+    subframeB.position.set(1.2, 0.35, -0.42);
+    car.add(subframeB);
+
+    const jackPoint = roundedBox(
+      0.22,
+      0.055,
+      0.08,
+      0.015,
+      makeMaterial(0xfacc15, 0.35, 0.45),
+      'jackPoint',
+      4,
+    );
+    jackPoint.position.set(0.62, 0.28, 0.86);
     car.add(jackPoint);
+    const jackStripe = box(0.16, 0.012, 0.012, trimMaterial);
+    jackStripe.position.set(0.62, 0.31, 0.9);
+    car.add(jackStripe);
 
-    const drainArea = box(0.65, 0.02, 0.55, makeMaterial(0x0f172a, 0.2, 0.8), 'drainArea');
-    drainArea.position.set(0.95, 0.03, 0);
+    const drainArea = roundedBox(
+      0.86,
+      0.015,
+      0.62,
+      0.025,
+      makeMaterial(0x0b1220, 0.1, 0.9),
+      'drainArea',
+      4,
+    );
+    drainArea.position.set(1.22, 0.02, 0.04);
     car.add(drainArea);
+    const drainBorder = new THREE.Mesh(
+      new THREE.TorusGeometry(0.35, 0.012, 6, 4),
+      makeMaterial(0x0ea5e9, 0.2, 0.6),
+    );
+    drainBorder.rotation.x = Math.PI / 2;
+    drainBorder.rotation.z = Math.PI / 4;
+    drainBorder.position.set(1.22, 0.03, 0.04);
+    car.add(drainBorder);
 
-    // Capture every local position once, after the whole car is assembled.
-    // Exploded view must always be able to restore these exact values.
+    const markerRedMaterial = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xef4444,
+      emissiveIntensity: 1.4,
+      metalness: 0.1,
+      roughness: 0.3,
+    });
+    const markerBlackMaterial = new THREE.MeshStandardMaterial({
+      color: 0x111827,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.9,
+      metalness: 0.2,
+      roughness: 0.3,
+    });
+    const redMarker = new THREE.Mesh(new THREE.SphereGeometry(0.034, 16, 12), markerRedMaterial);
+    redMarker.position.fromArray(PART_ANCHORS.batteryPositive ?? [0, 0, 0]);
+    redMarker.visible = false;
+    redMarker.raycast = () => undefined;
+    car.add(redMarker);
+    const blackMarker = new THREE.Mesh(new THREE.SphereGeometry(0.03, 16, 12), markerBlackMaterial);
+    blackMarker.position.fromArray(PART_ANCHORS.batteryNegative ?? [0, 0, 0]);
+    blackMarker.visible = false;
+    blackMarker.raycast = () => undefined;
+    car.add(blackMarker);
+
     for (const meshes of partMeshes.values()) {
-      for (const mesh of meshes) {
-        mesh.userData.basePosition = mesh.position.clone();
-      }
+      for (const mesh of meshes) mesh.userData.basePosition = mesh.position.clone();
     }
 
-    // ---------------------------------------------------------------- Markers
-    const markerGeometry = new THREE.SphereGeometry(0.055, 12, 12);
-    const redMarker = new THREE.Mesh(
-      markerGeometry,
-      new THREE.MeshStandardMaterial({
-        color: 0xef4444,
-        emissive: 0xef4444,
-        emissiveIntensity: 1.4,
-      }),
-    );
-    redMarker.visible = false;
-    redMarker.name = 'red-probe-marker';
-    redMarker.raycast = () => undefined;
-    anchors.add(redMarker);
-
-    const blackMarker = new THREE.Mesh(
-      markerGeometry,
-      new THREE.MeshStandardMaterial({
-        color: 0x0f172a,
-        emissive: 0xe2e8f0,
-        emissiveIntensity: 0.7,
-      }),
-    );
-    blackMarker.visible = false;
-    blackMarker.name = 'black-probe-marker';
-    blackMarker.raycast = () => undefined;
-    anchors.add(blackMarker);
-
-    // ---------------------------------------------------------------- Controls
-    const spherical = new THREE.Spherical();
-    spherical.setFromVector3(camera.position.clone().sub(target));
-
+    const spherical = new THREE.Spherical().setFromVector3(camera.position.clone().sub(target));
+    const clamp = (value: number, min: number, max: number): number =>
+      Math.min(max, Math.max(min, value));
     const updateCamera = (): void => {
-      const offset = new THREE.Vector3().setFromSpherical(spherical);
-      camera.position.copy(target).add(offset);
+      spherical.radius = clamp(spherical.radius, CAMERA_MIN_RADIUS, CAMERA_MAX_RADIUS);
+      spherical.phi = clamp(spherical.phi, CAMERA_MIN_POLAR, CAMERA_MAX_POLAR);
+      camera.position.setFromSpherical(spherical).add(target);
       camera.lookAt(target);
     };
-
-    let dragging = false;
-    let lastX = 0;
-    let lastY = 0;
-    let moved = 0;
-    const raycaster = new THREE.Raycaster();
-    const pointer = new THREE.Vector2();
-
-    const pick = (event: PointerEvent): void => {
-      const rect = canvas.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return;
-
-      pointer.set(
-        ((event.clientX - rect.left) / rect.width) * 2 - 1,
-        -((event.clientY - rect.top) / rect.height) * 2 + 1,
-      );
-      raycaster.setFromCamera(pointer, camera);
-
-      const targets: THREE.Object3D[] = sceneRef.current?.xray
-        ? Array.from(partMeshes.values()).flat()
-        : scene.children.filter((child) => child !== redMarker && child !== blackMarker);
-
-      const hits = raycaster.intersectObjects(targets, true);
-      const first = hits.find((hit) => hit.object.visible);
-      const partId = first?.object.userData.partId;
-      if (typeof partId === 'string') {
-        selectRef.current(partId as WorkshopPartId);
-      }
-    };
-
-    const onPointerDown = (event: PointerEvent): void => {
-      dragging = true;
-      lastX = event.clientX;
-      lastY = event.clientY;
-      moved = 0;
-      try {
-        canvas.setPointerCapture(event.pointerId);
-      } catch {
-        // Pointer capture is optional; ignore unsupported environments.
-      }
-    };
-
-    const onPointerMove = (event: PointerEvent): void => {
-      if (!dragging) return;
-      const dx = event.clientX - lastX;
-      const dy = event.clientY - lastY;
-      lastX = event.clientX;
-      lastY = event.clientY;
-      moved += Math.abs(dx) + Math.abs(dy);
-      spherical.theta -= dx * 0.006;
-      spherical.phi = THREE.MathUtils.clamp(
-        spherical.phi - dy * 0.006,
-        0.12,
-        Math.PI - 0.12,
-      );
-      updateCamera();
-    };
-
-    const onPointerUp = (event: PointerEvent): void => {
-      if (!dragging) return;
-      dragging = false;
-      try {
-        if (typeof canvas.hasPointerCapture === 'function' && canvas.hasPointerCapture(event.pointerId)) {
-          canvas.releasePointerCapture(event.pointerId);
-        }
-      } catch {
-        // Ignore pointer-capture failures.
-      }
-      if (moved < 6) pick(event);
-    };
-
-    const onPointerCancel = (): void => {
-      dragging = false;
-    };
-
-    const onWheel = (event: WheelEvent): void => {
-      event.preventDefault();
-      spherical.radius = THREE.MathUtils.clamp(
-        spherical.radius * (1 + Math.sign(event.deltaY) * 0.08),
-        2.4,
-        14,
-      );
-      updateCamera();
-    };
-
-    canvas.addEventListener('pointerdown', onPointerDown);
-    canvas.addEventListener('pointermove', onPointerMove);
-    canvas.addEventListener('pointerup', onPointerUp);
-    canvas.addEventListener('pointercancel', onPointerCancel);
-    canvas.addEventListener('wheel', onWheel, { passive: false });
-
-    const onResize = (): void => {
-      const nextWidth = container.clientWidth || 800;
-      const nextHeight = container.clientHeight || 600;
-      camera.aspect = nextWidth / nextHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(nextWidth, nextHeight, false);
-    };
-
-    window.addEventListener('resize', onResize);
-    const resizeObserver =
-      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
-    resizeObserver?.observe(container);
 
     const handles: SceneHandles = {
       renderer,
@@ -875,6 +1562,7 @@ export default function WorkshopScene({
       rightDoorTarget: 0,
       trunkTarget: 0,
       bodyMaterials,
+      glassMaterials,
       warningMaterial,
       animationId: 0,
       xray: false,
@@ -883,12 +1571,172 @@ export default function WorkshopScene({
       pistons: pistonMeshes,
       valves: valveMeshes,
       crankshaft: crankGroup,
+      fan,
+      wheels,
+      headlightMaterials,
+      indicatorMaterials,
+      headlightGlow,
+      headlightsOn: false,
+      hazardOn: false,
     };
     sceneRef.current = handles;
 
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    const pickPart = (event: PointerEvent): void => {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      pointerNdc.set(
+        ((event.clientX - rect.left) / rect.width) * 2 - 1,
+        -((event.clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObjects(Array.from(partMeshes.values()).flat(), false);
+      const hit = hits.find((candidate) => candidate.object.visible);
+      if (!hit) return;
+      const partId = hit.object.userData.partId as WorkshopPartId | undefined;
+      if (partId) selectRef.current(partId);
+    };
+
+    const activePointers = new Map<number, { x: number; y: number }>();
+    let dragMode: 'orbit' | 'pan' | null = null;
+    let primaryButton = 0;
+    let lastX = 0;
+    let lastY = 0;
+    let moved = 0;
+    let pinchDistance = 0;
+
+    const getPinchDistance = (): number => {
+      const points = Array.from(activePointers.values());
+      if (points.length < 2) return 0;
+      return Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+    };
+
+    const onPointerDown = (event: PointerEvent): void => {
+      activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      try {
+        canvas.setPointerCapture(event.pointerId);
+      } catch {
+        // Pointer capture is a progressive enhancement; dragging still works.
+      }
+      if (activePointers.size === 1) {
+        dragMode = event.button === 2 || event.shiftKey ? 'pan' : 'orbit';
+        primaryButton = event.button;
+        lastX = event.clientX;
+        lastY = event.clientY;
+        moved = 0;
+      } else if (activePointers.size === 2) {
+        dragMode = null;
+        moved = 999;
+        pinchDistance = getPinchDistance();
+      }
+    };
+
+    const onPointerMove = (event: PointerEvent): void => {
+      const pointer = activePointers.get(event.pointerId);
+      if (!pointer) return;
+      pointer.x = event.clientX;
+      pointer.y = event.clientY;
+
+      if (activePointers.size >= 2) {
+        const distance = getPinchDistance();
+        if (pinchDistance > 0 && distance > 0) {
+          spherical.radius = clamp(
+            spherical.radius * (pinchDistance / distance),
+            CAMERA_MIN_RADIUS,
+            CAMERA_MAX_RADIUS,
+          );
+          updateCamera();
+        }
+        pinchDistance = distance;
+        return;
+      }
+
+      if (!dragMode) return;
+      const dx = event.clientX - lastX;
+      const dy = event.clientY - lastY;
+      lastX = event.clientX;
+      lastY = event.clientY;
+      moved += Math.abs(dx) + Math.abs(dy);
+      if (dragMode === 'orbit') {
+        spherical.theta -= dx * 0.006;
+        spherical.phi = clamp(spherical.phi - dy * 0.006, CAMERA_MIN_POLAR, CAMERA_MAX_POLAR);
+      } else {
+        const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0);
+        const up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1);
+        const scale = spherical.radius * 0.0016;
+        target.addScaledVector(right, -dx * scale);
+        target.addScaledVector(up, dy * scale);
+        target.x = clamp(target.x, -2.6, 2.6);
+        target.y = clamp(target.y, 0.1, 2.3);
+        target.z = clamp(target.z, -2.1, 2.1);
+      }
+      updateCamera();
+    };
+
+    const finishPointer = (event: PointerEvent, allowPick: boolean): void => {
+      const wasSingle = activePointers.size === 1;
+      activePointers.delete(event.pointerId);
+      try {
+        if (canvas.hasPointerCapture(event.pointerId)) {
+          canvas.releasePointerCapture(event.pointerId);
+        }
+      } catch {
+        // Some browsers release capture automatically.
+      }
+      if (allowPick && wasSingle && dragMode === 'orbit' && primaryButton === 0 && moved < 6) {
+        pickPart(event);
+      }
+      if (activePointers.size === 0) {
+        dragMode = null;
+      } else if (activePointers.size === 1) {
+        const remaining = Array.from(activePointers.values())[0];
+        lastX = remaining.x;
+        lastY = remaining.y;
+        moved = 0;
+        dragMode = 'orbit';
+      }
+    };
+
+    const onPointerUp = (event: PointerEvent): void => finishPointer(event, true);
+    const onPointerCancel = (event: PointerEvent): void => finishPointer(event, false);
+    const onWheel = (event: WheelEvent): void => {
+      event.preventDefault();
+      const factor = Math.exp(event.deltaY * 0.0012);
+      spherical.radius = clamp(spherical.radius * factor, CAMERA_MIN_RADIUS, CAMERA_MAX_RADIUS);
+      updateCamera();
+    };
+    const onContextMenu = (event: MouseEvent): void => event.preventDefault();
+
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerCancel);
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    canvas.addEventListener('contextmenu', onContextMenu);
+
+    let resizeObserver: ResizeObserver | null = null;
+    const handleResize = (): void => {
+      const nextWidth = container.clientWidth || 1;
+      const nextHeight = container.clientHeight || 1;
+      camera.aspect = nextWidth / nextHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(nextWidth, nextHeight, false);
+    };
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(handleResize);
+      resizeObserver.observe(container);
+    }
+    window.addEventListener('resize', handleResize);
+    updateCamera();
+
     let crankAngle = 0;
+    const clock = new THREE.Clock();
+    const zeroOffset = { x: 0, y: 0, z: 0 };
     const animate = (): void => {
       handles.animationId = requestAnimationFrame(animate);
+      const delta = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.elapsedTime;
 
       hood.rotation.z = THREE.MathUtils.lerp(hood.rotation.z, handles.hoodTarget, 0.14);
       leftDoor.rotation.y = THREE.MathUtils.lerp(
@@ -901,32 +1749,47 @@ export default function WorkshopScene({
         handles.rightDoorTarget,
         0.14,
       );
-      trunk.rotation.z = THREE.MathUtils.lerp(
-        trunk.rotation.z,
-        handles.trunkTarget,
-        0.14,
-      );
+      trunk.rotation.z = THREE.MathUtils.lerp(trunk.rotation.z, handles.trunkTarget, 0.14);
 
       if (handles.engineRunning) {
-        crankAngle += 0.09;
-        const crankDeg = (crankAngle * 180) / Math.PI;
-        const pistonLift = handles.exploded ? explodeOffset('pistons').y : 0;
-        const valveLiftOffset = handles.exploded ? explodeOffset('valves').y : 0;
-        handles.pistons.forEach((piston, index) => {
-          piston.position.y = 0.9 - pistonTravel(crankDeg, index) * 0.05 + pistonLift;
-        });
-        handles.valves.forEach((valve, index) => {
-          const cylinderIndex = Math.floor(index / 2);
-          const kind = index % 2 === 0 ? 'intake' : 'exhaust';
-          valve.position.y =
-            0.945 - valveLift(crankDeg, cylinderIndex, kind) * 0.02 + valveLiftOffset;
-        });
-        handles.crankshaft.rotation.x = crankAngle;
+        crankAngle = (crankAngle + delta * 170) % 720;
+        crankGroup.rotation.x = (crankAngle * Math.PI) / 180;
+        fan.rotation.x += delta * 9;
       }
 
-      const pulse = 1 + Math.sin(performance.now() * 0.005) * 0.16;
-      if (redMarker.visible) redMarker.scale.setScalar(pulse);
-      if (blackMarker.visible) blackMarker.scale.setScalar(2 - pulse);
+      const pistonOffset = handles.exploded ? explodeOffset('pistons') : zeroOffset;
+      handles.pistons.forEach((piston, index) => {
+        const base = piston.userData.basePosition as THREE.Vector3 | undefined;
+        if (!base) return;
+        const travel = pistonTravel(crankAngle, index);
+        piston.position.set(
+          base.x + pistonOffset.x,
+          base.y - travel * 0.06 + pistonOffset.y,
+          base.z + pistonOffset.z,
+        );
+      });
+      const valveOffset = handles.exploded ? explodeOffset('valves') : zeroOffset;
+      handles.valves.forEach((valve, index) => {
+        const base = valve.userData.basePosition as THREE.Vector3 | undefined;
+        if (!base) return;
+        const cylinderIndex = Math.floor(index / 2);
+        const kind = index % 2 === 0 ? 'intake' : 'exhaust';
+        const lift = valveLift(crankAngle, cylinderIndex, kind);
+        valve.position.set(
+          base.x + valveOffset.x,
+          base.y - lift * 0.032 + valveOffset.y,
+          base.z + valveOffset.z,
+        );
+      });
+
+      const blink = handles.hazardOn
+        ? Math.sin(elapsed * 10) > 0
+          ? 2.3
+          : 0.04
+        : 0.04;
+      for (const material of handles.indicatorMaterials) {
+        material.emissiveIntensity = blink;
+      }
 
       renderer.render(scene, camera);
     };
@@ -934,94 +1797,52 @@ export default function WorkshopScene({
 
     return () => {
       cancelAnimationFrame(handles.animationId);
-      resizeObserver?.disconnect();
-      window.removeEventListener('resize', onResize);
+      sceneRef.current = null;
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerCancel);
       canvas.removeEventListener('wheel', onWheel);
-
+      canvas.removeEventListener('contextmenu', onContextMenu);
+      window.removeEventListener('resize', handleResize);
+      resizeObserver?.disconnect();
       scene.traverse((object) => {
-        const mesh = object as THREE.Mesh;
-        if (mesh.geometry) mesh.geometry.dispose();
-        const materials = (mesh as unknown as { material?: THREE.Material | THREE.Material[] }).material;
-        if (Array.isArray(materials)) materials.forEach((material) => material.dispose());
-        else materials?.dispose();
+        if (object instanceof THREE.Mesh) {
+          object.geometry.dispose();
+          const materials = Array.isArray(object.material) ? object.material : [object.material];
+          for (const material of materials) material.dispose();
+        }
       });
-
       renderer.dispose();
-      renderer.forceContextLoss?.();
-      if (canvas.parentNode === container) container.removeChild(canvas);
-      sceneRef.current = null;
+      renderer.forceContextLoss();
+      if (canvas.parentElement === container) container.removeChild(canvas);
     };
   }, []);
 
   useEffect(() => {
     const handles = sceneRef.current;
     if (!handles) return;
-
-    for (const meshes of handles.partMeshes.values()) {
-      for (const mesh of meshes) setMeshEmissive(mesh, 0x000000, 0);
-    }
-
-    if (selectedPart) {
-      for (const mesh of handles.partMeshes.get(selectedPart) ?? []) {
-        setMeshEmissive(mesh, 0x00b4d8, 0.55);
-      }
-    }
-
-    if (taskTargetPart && taskTargetPart !== selectedPart) {
-      for (const mesh of handles.partMeshes.get(taskTargetPart) ?? []) {
-        setMeshEmissive(mesh, 0xf59e0b, 0.5);
-      }
-    }
-
-    if (redProbe) {
-      for (const mesh of handles.partMeshes.get(redProbe) ?? []) {
-        setMeshEmissive(mesh, 0xef4444, 0.45);
-      }
-    }
-
-    if (blackProbe) {
-      for (const mesh of handles.partMeshes.get(blackProbe) ?? []) {
-        setMeshEmissive(mesh, 0x94a3b8, 0.35);
-      }
-    }
-  }, [selectedPart, taskTargetPart, redProbe, blackProbe]);
+    const preset = VIEW_PRESETS[cameraView];
+    handles.target.set(preset.target[0], preset.target[1], preset.target[2]);
+    handles.camera.position.set(preset.position[0], preset.position[1], preset.position[2]);
+    handles.spherical.setFromVector3(handles.camera.position.clone().sub(handles.target));
+    handles.camera.lookAt(handles.target);
+  }, [cameraView, resetCameraTrigger]);
 
   useEffect(() => {
     const handles = sceneRef.current;
     if (!handles) return;
-
-    const applyMarker = (marker: THREE.Mesh, part: WorkshopPartId | null): void => {
-      const anchor = part ? PART_ANCHORS[part] : undefined;
-      if (!part || !anchor) {
-        marker.visible = false;
-        return;
-      }
-      const offset = exploded ? explodeOffset(part) : { x: 0, y: 0, z: 0 };
-      marker.position.set(anchor[0] + offset.x, anchor[1] + offset.y, anchor[2] + offset.z);
-      marker.visible = true;
-    };
-
-    applyMarker(handles.markers.red, redProbe);
-    applyMarker(handles.markers.black, blackProbe);
-  }, [redProbe, blackProbe, exploded]);
+    handles.hoodTarget = openHood ? 0.9 : 0;
+    handles.leftDoorTarget = openDoors ? 0.78 : 0;
+    handles.rightDoorTarget = openDoors ? -0.78 : 0;
+    handles.trunkTarget = openTrunk ? -0.82 : 0;
+  }, [openHood, openDoors, openTrunk]);
 
   useEffect(() => {
-    if (sceneRef.current) sceneRef.current.hoodTarget = openHood ? 0.72 : 0;
-  }, [openHood]);
-
-  useEffect(() => {
-    if (!sceneRef.current) return;
-    sceneRef.current.leftDoorTarget = openDoors ? 0.75 : 0;
-    sceneRef.current.rightDoorTarget = openDoors ? -0.75 : 0;
-  }, [openDoors]);
-
-  useEffect(() => {
-    if (sceneRef.current) sceneRef.current.trunkTarget = openTrunk ? -0.65 : 0;
-  }, [openTrunk]);
+    const handles = sceneRef.current;
+    if (!handles) return;
+    handles.engineRunning = engineRunning;
+  }, [engineRunning]);
 
   useEffect(() => {
     const handles = sceneRef.current;
@@ -1033,13 +1854,18 @@ export default function WorkshopScene({
       material.depthWrite = !xray;
       material.needsUpdate = true;
     }
+    for (const material of handles.glassMaterials) {
+      material.opacity = xray ? 0.1 : 0.42;
+      material.depthWrite = false;
+      material.needsUpdate = true;
+    }
   }, [xray]);
 
   useEffect(() => {
     const handles = sceneRef.current;
     if (!handles) return;
     handles.exploded = exploded;
-    for (const [partId, meshes] of handles.partMeshes.entries()) {
+    for (const [partId, meshes] of handles.partMeshes) {
       for (const mesh of meshes) {
         const base = mesh.userData.basePosition as THREE.Vector3 | undefined;
         if (!base) continue;
@@ -1056,44 +1882,70 @@ export default function WorkshopScene({
   useEffect(() => {
     const handles = sceneRef.current;
     if (!handles) return;
-    for (const [partId, meshes] of handles.partMeshes.entries()) {
+    for (const [partId, meshes] of handles.partMeshes) {
       const visible = isPartVisible(partId, removedParts, hiddenParts);
-      for (const mesh of meshes) {
-        mesh.visible = visible;
-      }
+      for (const mesh of meshes) mesh.visible = visible;
     }
   }, [removedParts, hiddenParts]);
 
   useEffect(() => {
-    if (!resetCameraTrigger) return;
     const handles = sceneRef.current;
     if (!handles) return;
-    const preset = VIEW_PRESETS[cameraView];
-    handles.target.set(...preset.target);
-    handles.camera.position.set(...preset.position);
-    handles.spherical.setFromVector3(handles.camera.position.clone().sub(handles.target));
-    handles.camera.lookAt(handles.target);
-  }, [resetCameraTrigger, cameraView]);
-
-  useEffect(() => {
-    if (sceneRef.current) sceneRef.current.engineRunning = engineRunning;
-  }, [engineRunning]);
+    for (const meshes of handles.partMeshes.values()) {
+      for (const mesh of meshes) setMeshEmissive(mesh, 0x000000, 0);
+    }
+    if (taskTargetPart) {
+      const targets = handles.partMeshes.get(taskTargetPart) ?? [];
+      for (const mesh of targets) setMeshEmissive(mesh, 0xf59e0b, 0.36);
+    }
+    if (selectedPart) {
+      const selected = handles.partMeshes.get(selectedPart) ?? [];
+      for (const mesh of selected) setMeshEmissive(mesh, 0x22d3ee, 0.62);
+    }
+  }, [selectedPart, taskTargetPart]);
 
   useEffect(() => {
     const handles = sceneRef.current;
     if (!handles) return;
-    const preset = VIEW_PRESETS[cameraView];
-    handles.target.set(preset.target[0], preset.target[1], preset.target[2]);
-    handles.camera.position.set(preset.position[0], preset.position[1], preset.position[2]);
-    handles.camera.lookAt(handles.target);
-    handles.spherical.setFromVector3(handles.camera.position.clone().sub(handles.target));
-  }, [cameraView]);
-
-  useEffect(() => {
-    const handles = sceneRef.current;
-    if (!handles?.warningMaterial) return;
-    handles.warningMaterial.emissiveIntensity = warningOn ? 1.6 : 0.05;
+    if (handles.warningMaterial) {
+      handles.warningMaterial.emissiveIntensity = warningOn ? 2.2 : 0.05;
+    }
   }, [warningOn]);
+
+  useEffect(() => {
+    const handles = sceneRef.current;
+    if (!handles) return;
+    handles.headlightsOn = headlightsOn;
+    for (const material of handles.headlightMaterials) {
+      material.emissiveIntensity = headlightsOn ? 2.5 : 0.02;
+    }
+    handles.headlightGlow.intensity = headlightsOn ? 6 : 0;
+  }, [headlightsOn]);
+
+  useEffect(() => {
+    const handles = sceneRef.current;
+    if (!handles) return;
+    handles.hazardOn = hazardOn;
+    if (!hazardOn) {
+      for (const material of handles.indicatorMaterials) material.emissiveIntensity = 0.04;
+    }
+  }, [hazardOn]);
+
+  useEffect(() => {
+    const handles = sceneRef.current;
+    if (!handles) return;
+    const setMarker = (marker: THREE.Mesh, partId: WorkshopPartId | null): void => {
+      const anchor = partId ? PART_ANCHORS[partId] : undefined;
+      marker.visible = Boolean(anchor);
+      if (anchor) marker.position.fromArray(anchor);
+    };
+    setMarker(handles.markers.red, redProbe);
+    setMarker(handles.markers.black, blackProbe);
+  }, [redProbe, blackProbe]);
 
   return <div ref={containerRef} className="h-full w-full" data-testid="workshop-canvas" />;
 }
+
+
+
+
