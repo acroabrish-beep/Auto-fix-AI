@@ -32,6 +32,17 @@ Routes are public demos and do not require Appwrite login. A role switcher
 - Seeded demo classes (`AUTO-201`, `AUTO-202`), materials, quizzes and one
   submitted attempt are clearly demo data, not real student records.
 
+### Security scope
+
+The campus routes are a public training demo: roles are switched locally and all
+campus records live in this browser's `localStorage`. Client-side store guards
+(staff-only authoring, attempt ownership, enrollment checks) are defense in
+depth, not a multi-user authorization boundary. The deployed API endpoints are
+stateless: they process only materials supplied in the request, enforce
+single-class retrieval, and persist nothing. Do not upload confidential student
+records or other sensitive personal data. A production multi-tenant LMS would
+need authenticated sessions and server-side membership checks.
+
 ## Practical task engine
 
 Each task is data-driven: steps declare `preconditions`, `requiredTool`,

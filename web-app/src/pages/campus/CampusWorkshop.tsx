@@ -409,7 +409,8 @@ function TaskWorkshop({ task, language }: { task: TaskDef; language: Language })
       ) : null}
 
       <div className="grid gap-4 xl:grid-cols-[290px_minmax(0,1fr)_390px]">
-        {/* LEFT COLUMN: systems, parts, selected part info */}        <div className="space-y-3">
+        {/* LEFT COLUMN: systems, parts, selected part info */}
+        <div className="order-3 space-y-3 xl:order-1">
           <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Open / Inspect</p>
             <div className="mt-2 grid grid-cols-2 gap-2">
@@ -509,7 +510,7 @@ function TaskWorkshop({ task, language }: { task: TaskDef; language: Language })
         </div>
 
         {/* CENTER COLUMN: 3D scene */}
-        <div className="xl:sticky xl:top-24 xl:self-start">
+        <div className="order-1 xl:sticky xl:top-24 xl:order-2 xl:self-start">
           <div className="relative h-[430px] overflow-hidden rounded-2xl border border-slate-800 bg-[#070c14] shadow-2xl shadow-black/40 sm:h-[540px] xl:h-[calc(100vh-330px)] xl:min-h-[440px]">
             <div ref={mountRef} className="absolute inset-0" />
             {sceneError ? (
@@ -570,7 +571,7 @@ function TaskWorkshop({ task, language }: { task: TaskDef; language: Language })
         </div>
 
         {/* RIGHT COLUMN: task instructions, feedback, hint, linked PDF, tutor */}
-        <div className="space-y-3">
+        <div className="order-2 space-y-3 xl:order-3">
           <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
@@ -835,8 +836,8 @@ function TaskWorkshop({ task, language }: { task: TaskDef; language: Language })
       {/* BOTTOM TOOL TRAY + LIVE PROGRESS */}
       <div className="sticky bottom-2 z-20 rounded-2xl border border-slate-700/80 bg-[#0a1220]/95 p-3 shadow-2xl shadow-black/50 backdrop-blur">
         <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
-          <div className="flex flex-1 flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">{language === 'am' ? 'የመሣሪያ ሳጥን' : 'Tool tray'}</span>
+          <div className="flex flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 lg:flex-wrap lg:overflow-visible lg:pb-0">
+            <span className="mr-1 shrink-0 text-[10px] font-semibold uppercase tracking-wide text-slate-500">{language === 'am' ? 'የመሣሪያ ሳጥን' : 'Tool tray'}</span>
             {CAMPUS_TOOLS.map((tool) => {
               const active = selectedToolId === tool.id;
               return (
@@ -846,7 +847,7 @@ function TaskWorkshop({ task, language }: { task: TaskDef; language: Language })
                   aria-pressed={active}
                   onClick={() => handleSelectTool(tool.id)}
                   title={language === 'am' ? tool.name.am : tool.name.en}
-                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                  className={`shrink-0 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${
                     active
                       ? 'border-cyan-300 bg-cyan-500 text-slate-950 shadow-lg shadow-cyan-500/20'
                       : 'border-slate-700 bg-slate-900/80 text-slate-300 hover:border-cyan-500/50 hover:text-cyan-200'
@@ -859,7 +860,7 @@ function TaskWorkshop({ task, language }: { task: TaskDef; language: Language })
             <button
               type="button"
               onClick={() => setSelectedToolId(null)}
-              className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition ${
+              className={`shrink-0 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition ${
                 selectedToolId === null ? 'border-amber-400/60 bg-amber-400/10 text-amber-200' : 'border-slate-800 text-slate-400 hover:border-slate-600'
               }`}
             >

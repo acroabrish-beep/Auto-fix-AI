@@ -113,23 +113,35 @@ export async function extractPages(file: Express.Multer.File): Promise<Extracted
   const name = file.originalname.toLowerCase();
   const extension = name.slice(name.lastIndexOf('.'));
   if (extension === '.pdf') {
-    const parser = new PDFParse({ data: new Uint8Array(file.buffer) });
+    let parser: PDFParse | null = null;
     try {
+      parser = new PDFParse({ data: new Uint8Array(file.buffer) });
       const result = await parser.getText();
       return result.pages
         .map((page) => ({ page: page.num, text: page.text.trim() }))
         .filter((page) => page.text.length > 0);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'unknown error';
+      throw new ApiError(
+        422,
+        `Could not read this PDF (${detail}). It may be corrupt, encrypted, or a scanned image without a text layer.`,
+      );
     } finally {
-      await parser.destroy();
+      if (parser) await parser.destroy().catch(() => undefined);
     }
   }
   if (extension === '.docx') {
-    const result = await mammoth.convertToHtml(
-      { buffer: file.buffer },
-      { transformDocument: (node: unknown) => replacePageBreaks(node as MammothNode) },
-    );
-    // Keep empty pages so later page numbers stay true to the source document.
-    return result.value.split(PAGE_BREAK_MARKER).map((html, index) => ({ page: index + 1, text: htmlToText(html) }));
+    try {
+      const result = await mammoth.convertToHtml(
+        { buffer: file.buffer },
+        { transformDocument: (node: unknown) => replacePageBreaks(node as MammothNode) },
+      );
+      // Keep empty pages so later page numbers stay true to the source document.
+      return result.value.split(PAGE_BREAK_MARKER).map((html, index) => ({ page: index + 1, text: htmlToText(html) }));
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'unknown error';
+      throw new ApiError(422, `Could not read this DOCX (${detail}). It may be corrupt or not a Word document.`);
+    }
   }
   if (extension === '.txt' || extension === '.md' || extension === '.csv') {
     if (file.buffer.byteLength > MAX_TEXT_BYTES) {
@@ -210,7 +222,32 @@ function extractJsonArray(text: string): unknown {
   throw new ApiError(502, 'The AI response was not valid JSON, so no questions were generated.');
 }
 
-function validateQuestions(value: unknown): SuggestedQuestion[] {
+const QUESTION_STOPWORDS = new Set([
+  'the', 'and', 'with', 'for', 'this', 'that', 'from', 'are', 'was', 'were', 'you', 'your',
+  'not', 'but', 'can', 'will', 'should', 'must', 'when', 'what', 'which', 'how', 'why',
+  'use', 'using', 'onto', 'into', 'has', 'have', 'its', 'all', 'any', 'one', 'two',
+  'three', 'four', 'five', 'option', 'answer', 'correct', 'true', 'false',
+]);
+
+function contentTokens(text: string): string[] {
+  return (text.toLowerCase().match(/[a-z0-9]{2,}/g) ?? []).filter((token) => !QUESTION_STOPWORDS.has(token));
+}
+
+/** Rejects AI questions that cite a page that does not exist or whose answer is absent from the cited page. */
+export function isGroundedQuestion(question: SuggestedQuestion, material: { pages: ExtractedPage[] }): boolean {
+  const pageText = new Map(material.pages.map((page) => [page.page, page.text]));
+  const citedPages = Array.from(`${question.prompt} ${question.explanation}`.matchAll(/\bp\.?\s*(\d+)\b/gi)).map((match) =>
+    Number.parseInt(match[1], 10),
+  );
+  if (citedPages.length === 0) return false;
+  if (citedPages.some((page) => !pageText.has(page))) return false;
+  const answerTokens = contentTokens(question.options[question.answerIndex] ?? '');
+  if (answerTokens.length === 0) return false;
+  const citedTokens = new Set(citedPages.flatMap((page) => contentTokens(pageText.get(page) ?? '')));
+  return answerTokens.some((token) => citedTokens.has(token));
+}
+
+function validateQuestions(value: unknown, material: { pages: ExtractedPage[] }): SuggestedQuestion[] {
   if (!Array.isArray(value)) throw new ApiError(502, 'The AI response did not contain a question list.');
   const questions: SuggestedQuestion[] = [];
   for (const item of value) {
@@ -223,10 +260,12 @@ function validateQuestions(value: unknown): SuggestedQuestion[] {
     const answerIndex = typeof record.answerIndex === 'number' && Number.isInteger(record.answerIndex) ? record.answerIndex : -1;
     const explanation = typeof record.explanation === 'string' ? record.explanation.trim() : '';
     if (!prompt || options.length < 2 || answerIndex < 0 || answerIndex >= options.length) continue;
-    questions.push({ prompt, options, answerIndex, explanation });
+    const question: SuggestedQuestion = { prompt, options, answerIndex, explanation };
+    if (!isGroundedQuestion(question, material)) continue;
+    questions.push(question);
   }
   if (questions.length === 0) {
-    throw new ApiError(502, 'The AI response did not contain valid multiple-choice questions.');
+    throw new ApiError(502, 'The AI response did not contain grounded multiple-choice questions. Nothing was saved.');
   }
   return questions.slice(0, 6);
 }
@@ -275,7 +314,7 @@ async function suggestWithGemini(material: ReturnType<typeof readMaterial>): Pro
   const payload = (await response.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
   const text = payload.candidates?.[0]?.content?.parts?.map((part) => part.text ?? '').join('') ?? '';
   if (!text.trim()) throw new ApiError(502, 'The AI service returned an empty response. No questions were generated.');
-  return validateQuestions(extractJsonArray(text));
+  return validateQuestions(extractJsonArray(text), material);
 }
 
 interface RagMaterialInput {
@@ -396,8 +435,16 @@ export function createApp(): express.Express {
       response.status(error.status).json({ error: error.message });
       return;
     }
-    const message = error instanceof Error ? error.message : 'Unexpected server error.';
-    response.status(500).json({ error: `Unexpected server error: ${message}` });
+    const status =
+      error && typeof error === 'object' && 'status' in error && typeof (error as { status: unknown }).status === 'number'
+        ? (error as { status: number }).status
+        : null;
+    if (status === 400 || status === 413) {
+      response.status(status).json({ error: status === 413 ? 'Request body is too large.' : 'Invalid JSON request body.' });
+      return;
+    }
+    console.error('[campus-api] Unhandled error:', error);
+    response.status(500).json({ error: 'Unexpected server error.' });
   });
 
   return app;

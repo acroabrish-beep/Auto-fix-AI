@@ -125,6 +125,7 @@ describe('AutoFix Campus data-driven tasks', () => {
     expect(submitted.status).toBe('submitted');
     expect(submitted.submittedAt).toBeTruthy();
 
+    useCampusStore.getState().setRole('instructor');
     useCampusStore.getState().gradeAttempt(started.id, 'returned', 'Re-check torque');
     expect(useCampusStore.getState().attempts.find((a) => a.id === started.id)!.status).toBe('returned');
     useCampusStore.getState().gradeAttempt(started.id, 'approved', 'Good work');
@@ -266,21 +267,23 @@ describe('AutoFix Campus class-isolated RAG', () => {
 
 describe('AutoFix Campus store joining and quizzes', () => {
   it('joins a class only with a valid invite code; regenerating invalidates the old code', () => {
-    const store = useCampusStore.getState();
-    expect(store.joinClass('BAD-CODE')).toBeNull();
+    expect(useCampusStore.getState().joinClass('BAD-CODE')).toBeNull();
     expect(useCampusStore.getState().enrolledClassIds).toEqual(['class-auto-201']);
 
+    useCampusStore.getState().setRole('instructor');
     const created = useCampusStore.getState().createClass('EV Safety Basics', 'Electrical', 'EV-101');
     expect(created.inviteCode).toBe('EV-101');
-    expect(useCampusStore.getState().joinClass('ev-101')?.id).toBe(created.id);
     const regenerated = useCampusStore.getState().regenerateInviteCode(created.id);
     expect(regenerated).not.toBe('EV-101');
-    expect(useCampusStore.getState().enrolledClassIds).toContain(created.id);
+
+    useCampusStore.getState().setRole('student');
     expect(useCampusStore.getState().joinClass('EV-101')).toBeNull();
     expect(useCampusStore.getState().joinClass(regenerated ?? '')?.id).toBe(created.id);
+    expect(useCampusStore.getState().enrolledClassIds).toContain(created.id);
   });
 
   it('assigns practical tasks per class without leaking assignments across classes', () => {
+    useCampusStore.getState().setRole('instructor');
     const classA = 'class-auto-201';
     const classB = 'class-auto-202';
     expect(taskIdsForClass(useCampusStore.getState(), classA)).toContain('oil_filter_change');
@@ -300,16 +303,66 @@ describe('AutoFix Campus store joining and quizzes', () => {
   });
 
   it('shows only published quizzes from enrolled classes to students', () => {
-    const before = useCampusStore.getState();
-    const draft = before.createQuiz('class-auto-201', 'Draft Quiz', [
+    useCampusStore.getState().setRole('instructor');
+    const draft = useCampusStore.getState().createQuiz('class-auto-201', 'Draft Quiz', [
       { id: '', prompt: 'Torque?', options: ['10', '30'], answerIndex: 1 },
     ]);
     expect(useCampusStore.getState().quizzes.find((q) => q.id === draft.id)?.status).toBe('draft');
-    const result = before.recordQuizAttempt(draft.id, [1]);
-    expect(result).toBeNull();
-    before.approveQuiz(draft.id);
+    useCampusStore.getState().setRole('student');
+    expect(useCampusStore.getState().recordQuizAttempt(draft.id, [1])).toBeNull();
+    useCampusStore.getState().setRole('instructor');
+    useCampusStore.getState().approveQuiz(draft.id);
+    useCampusStore.getState().setRole('student');
     const attempt = useCampusStore.getState().recordQuizAttempt(draft.id, [1]);
     expect(attempt?.scorePct).toBe(100);
     expect(attempt?.studentId).toBe('student-1');
+  });
+
+  it('rejects quiz attempts for a class the student has not joined', () => {
+    useCampusStore.getState().setRole('instructor');
+    const quiz = useCampusStore.getState().createQuiz('class-auto-202', 'Cross-class Quiz', [
+      { id: '', prompt: 'Cranking current?', options: ['Yes', 'No'], answerIndex: 0 },
+    ]);
+    useCampusStore.getState().approveQuiz(quiz.id);
+    useCampusStore.getState().setRole('student');
+    expect(useCampusStore.getState().recordQuizAttempt(quiz.id, [0])).toBeNull();
+    useCampusStore.getState().joinClass('AUTO-202');
+    expect(useCampusStore.getState().recordQuizAttempt(quiz.id, [0])?.scorePct).toBe(100);
+  });
+
+  it('enforces staff-only authoring and student attempt ownership in the store', () => {
+    expect(useCampusStore.getState().role).toBe('student');
+    expect(() => useCampusStore.getState().createClass('Blocked Class', 'Automotive', 'BLOCK-1')).toThrow(/Only instructors/);
+    expect(() => useCampusStore.getState().startAttempt('oil_filter_change', 'class-auto-202')).toThrow(/not enrolled/);
+
+    const otherStudentAttempt = useCampusStore.getState().attempts.find((attempt) => attempt.studentId !== 'student-1');
+    expect(otherStudentAttempt).toBeDefined();
+    expect(
+      useCampusStore
+        .getState()
+        .performStep(otherStudentAttempt!.id, otherStudentAttempt!.taskId, 'jack_stands', 'jack_points'),
+    ).toBeNull();
+
+    useCampusStore.getState().markLessonRead('mat-hv-202');
+    expect(useCampusStore.getState().lessonReads.some((read) => read.materialId === 'mat-hv-202')).toBe(false);
+
+    const submitted = useCampusStore.getState().attempts.find((attempt) => attempt.status === 'submitted')!;
+    useCampusStore.getState().gradeAttempt(submitted.id, 'approved', 'student cannot grade');
+    expect(useCampusStore.getState().attempts.find((attempt) => attempt.id === submitted.id)?.status).toBe('submitted');
+
+    useCampusStore.getState().setRole('instructor');
+    useCampusStore.getState().gradeAttempt(submitted.id, 'approved', 'instructor graded');
+    expect(useCampusStore.getState().attempts.find((attempt) => attempt.id === submitted.id)?.status).toBe('approved');
+
+    expect(() =>
+      useCampusStore
+        .getState()
+        .addMaterial({ classId: 'class-auto-201', title: 'Empty', unit: 'General', language: 'en', pages: [], source: 'manual' }),
+    ).toThrow(/no page text/);
+    expect(() =>
+      useCampusStore
+        .getState()
+        .createQuiz('class-auto-201', 'Empty Quiz', [{ id: '', prompt: '', options: ['', ''], answerIndex: 0 }]),
+    ).toThrow(/valid question/);
   });
 });

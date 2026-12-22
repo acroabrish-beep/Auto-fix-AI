@@ -4,7 +4,7 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import JSZip from 'jszip';
 import { NOT_FOUND_EN } from './src/core/rag';
-import { app, htmlToText, splitTextPages } from './server';
+import { app, htmlToText, isGroundedQuestion, splitTextPages } from './server';
 
 interface ExtractResponse {
   pages: Array<{ page: number; text: string }>;
@@ -38,17 +38,24 @@ afterAll(async () => {
   });
 });
 
-/** Builds a minimal valid one-page PDF with a real text layer. */
-function makePdf(text: string): Buffer {
-  const escaped = text.replace(/([\\()])/g, '\\$1');
-  const stream = `BT /F1 12 Tf 72 720 Td (${escaped}) Tj ET`;
-  const objects = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-    `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`,
-  ];
+/** Builds a minimal valid PDF with a real text layer on every supplied page. */
+function makePdf(...pages: string[]): Buffer {
+  const sources = pages.length > 0 ? pages : [''];
+  const fontObjectNumber = 3 + sources.length * 2;
+  const objects: string[] = [];
+  objects[0] = '<< /Type /Catalog /Pages 2 0 R >>';
+  objects[1] = `<< /Type /Pages /Kids [${sources.map((_, index) => `${3 + index * 2} 0 R`).join(' ')}] /Count ${sources.length} >>`;
+  sources.forEach((text, index) => {
+    const pageObjectNumber = 3 + index * 2;
+    const contentObjectNumber = pageObjectNumber + 1;
+    const escaped = text.replace(/([\\()])/g, '\\$1');
+    const stream = `BT /F1 12 Tf 72 720 Td (${escaped}) Tj ET`;
+    objects[pageObjectNumber - 1] =
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${fontObjectNumber} 0 R >> >> /Contents ${contentObjectNumber} 0 R >>`;
+    objects[contentObjectNumber - 1] = `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`;
+  });
+  objects[fontObjectNumber - 1] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>';
+
   let pdf = '%PDF-1.4\n';
   const offsets: number[] = [];
   objects.forEach((object, index) => {
@@ -117,6 +124,28 @@ describe('page text parsing', () => {
   it('converts mammoth HTML to readable text', () => {
     expect(htmlToText('<p>Torque is 30&nbsp;Nm &amp; limit 3 mm.</p><p>Next line</p>')).toBe('Torque is 30 Nm & limit 3 mm.\nNext line');
   });
+
+  it('rejects AI questions that cite a missing page or an answer absent from the cited page', () => {
+    const material = { pages: [{ page: 1, text: 'The oil drain plug is torqued to 30 Nm with a new crush washer.' }] };
+    expect(
+      isGroundedQuestion(
+        { prompt: 'What torque for the drain plug?', options: ['30 Nm', '10 Nm'], answerIndex: 0, explanation: 'Specified in the service table (p.1).' },
+        material,
+      ),
+    ).toBe(true);
+    expect(
+      isGroundedQuestion(
+        { prompt: 'What torque for the drain plug?', options: ['30 Nm', '10 Nm'], answerIndex: 0, explanation: 'Specified in the service table (p.9).' },
+        material,
+      ),
+    ).toBe(false);
+    expect(
+      isGroundedQuestion(
+        { prompt: 'What torque for the drain plug?', options: ['Turbo boost 2 bar', '10 Nm'], answerIndex: 0, explanation: 'See (p.1).' },
+        material,
+      ),
+    ).toBe(false);
+  });
 });
 
 describe('POST /api/campus/extract-pdf', () => {
@@ -127,6 +156,28 @@ describe('POST /api/campus/extract-pdf', () => {
     expect(data.pages).toHaveLength(1);
     expect(data.pages[0].page).toBe(1);
     expect(data.pages[0].text).toContain('30 Nm');
+  });
+
+  it('extracts real page numbers from a multi-page PDF', async () => {
+    const pdf = makePdf('Page one: oil drain plug 30 Nm.', 'Page two: battery 12.6 V.', 'Page three: brake pad limit 3 mm.');
+    const { status, data } = await uploadFile(new Blob([new Uint8Array(pdf)], { type: 'application/pdf' }), 'multi.pdf');
+    expect(status).toBe(200);
+    expect(data.pages.map((page) => page.page)).toEqual([1, 2, 3]);
+    expect(data.pages[1].text).toContain('12.6 V');
+    expect(data.pages[2].text).toContain('3 mm');
+  });
+
+  it('rejects a corrupt PDF with an honest 422 instead of a 500', async () => {
+    const { status, data } = await uploadFile(new Blob(['%PDF-1.4 not a real pdf body'], { type: 'application/pdf' }), 'corrupt.pdf');
+    expect(status).toBe(422);
+    expect(data.error).toMatch(/Could not read this PDF/);
+  });
+
+  it('rejects uploads larger than 20 MB', async () => {
+    const oversized = new Uint8Array(21 * 1024 * 1024);
+    const { status, data } = await uploadFile(new Blob([oversized], { type: 'text/plain' }), 'huge.txt');
+    expect(status).toBe(413);
+    expect(data.error).toMatch(/larger than 20 MB/);
   });
 
   it('extracts DOCX text and treats explicit Word page breaks as real pages', async () => {
@@ -259,5 +310,31 @@ describe('POST /api/campus/rag-answer', () => {
     expect(data.grounded).toBe(false);
     expect(data.refusedReason).toBe('unsafe');
     expect(data.citations).toEqual([]);
+  });
+});
+
+describe('API hardening', () => {
+  it('returns 400 for an invalid JSON body', async () => {
+    const response = await fetch(`${base}/api/campus/rag-answer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"query": invalid',
+    });
+    const data = (await response.json()) as ErrorResponse;
+    expect(response.status).toBe(400);
+    expect(data.error).toMatch(/Invalid JSON/);
+  });
+
+  it('returns a JSON 404 for an unknown API route', async () => {
+    const response = await fetch(`${base}/api/campus/not-a-route`);
+    const data = (await response.json()) as ErrorResponse;
+    expect(response.status).toBe(404);
+    expect(data.error).toMatch(/Unknown API route/);
+  });
+
+  it('does not enable permissive CORS', async () => {
+    const response = await fetch(`${base}/api/campus/health`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('access-control-allow-origin')).toBeNull();
   });
 });

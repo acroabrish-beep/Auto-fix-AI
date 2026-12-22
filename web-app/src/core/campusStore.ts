@@ -38,6 +38,14 @@ function campusStorage(): StateStorage {
   return typeof localStorage === 'undefined' ? noopStorage : localStorage;
 }
 
+function isStaff(role: Role): boolean {
+  return role === 'instructor' || role === 'admin';
+}
+
+function requireStaff(role: Role, action: string): void {
+  if (!isStaff(role)) throw new Error(`Only instructors or admins can ${action}.`);
+}
+
 export interface MaterialInput {
   classId: string;
   title: string;
@@ -362,11 +370,12 @@ export const useCampusStore = create<CampusState>()(
       },
 
       createClass: (name, unit, inviteCode) => {
+        requireStaff(get().role, 'create classes');
         const base = (inviteCode.trim() || name.trim()).toUpperCase().replace(/[^A-Z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
         const existingCodes = new Set(get().classes.map((item) => item.inviteCode.toUpperCase()));
         let code = base || `AUTO-${Math.floor(100 + Math.random() * 900)}`;
         while (existingCodes.has(code)) {
-          code = `${base}-${Math.floor(10 + Math.random() * 90)}`;
+          code = `${base || 'AUTO'}-${Math.floor(10 + Math.random() * 90)}`;
         }
         const created: CampusClass = {
           id: uid('class'),
@@ -381,6 +390,7 @@ export const useCampusStore = create<CampusState>()(
       },
 
       regenerateInviteCode: (classId) => {
+        if (!isStaff(get().role)) return null;
         const target = get().classes.find((item) => item.id === classId);
         if (!target) return null;
         const existing = new Set(get().classes.map((item) => item.inviteCode.toUpperCase()));
@@ -393,19 +403,21 @@ export const useCampusStore = create<CampusState>()(
       },
 
       addMaterial: (input) => {
+        requireStaff(get().role, 'add materials');
         const pages = input.pages
           .filter((page) => page.text.trim().length > 0)
           .map((page, index) => ({
             page: Number.isInteger(page.page) && page.page > 0 ? page.page : index + 1,
             text: page.text.trim(),
           }));
+        if (pages.length === 0) throw new Error('Material has no page text to save.');
         const material: Material = {
           id: uid('mat'),
           classId: input.classId,
           title: input.title.trim() || 'Untitled Material',
           unit: input.unit.trim() || 'General',
           language: input.language,
-          pages: pages.length > 0 ? pages : [{ page: 1, text: '(No extractable text on page 1.)' }],
+          pages,
           createdAt: nowIso(),
           source: input.source,
           taskIds: [],
@@ -415,6 +427,7 @@ export const useCampusStore = create<CampusState>()(
       },
 
       toggleTaskMaterial: (materialId, taskId) => {
+        if (!isStaff(get().role)) return;
         set({
           materials: get().materials.map((material) => {
             if (material.id !== materialId) return material;
@@ -425,17 +438,20 @@ export const useCampusStore = create<CampusState>()(
       },
 
       createQuiz: (classId, title, questions, materialId) => {
+        requireStaff(get().role, 'create quizzes');
+        const quizQuestions = questions.map((question) => ({
+          ...question,
+          id: question.id || uid('q'),
+          options: question.options.map((option) => option.trim()).filter(Boolean),
+        })).filter((question) => question.prompt.trim() && question.options.length >= 2 && question.answerIndex >= 0 && question.answerIndex < question.options.length);
+        if (quizQuestions.length === 0) throw new Error('Quiz needs at least one valid question.');
         const quiz: Quiz = {
           id: uid('quiz'),
           classId,
           materialId,
           title: title.trim() || 'Untitled Quiz',
           status: 'draft',
-          questions: questions.map((question) => ({
-            ...question,
-            id: question.id || uid('q'),
-            options: question.options.map((option) => option.trim()).filter(Boolean),
-          })).filter((question) => question.prompt.trim() && question.options.length >= 2 && question.answerIndex >= 0 && question.answerIndex < question.options.length),
+          questions: quizQuestions,
           createdAt: nowIso(),
         };
         set({ quizzes: [...get().quizzes, quiz] });
@@ -443,12 +459,19 @@ export const useCampusStore = create<CampusState>()(
       },
 
       approveQuiz: (quizId) => {
-        set({ quizzes: get().quizzes.map((quiz) => (quiz.id === quizId ? { ...quiz, status: 'published' } : quiz)) });
+        if (!isStaff(get().role)) return;
+        set({
+          quizzes: get().quizzes.map((quiz) =>
+            quiz.id === quizId && quiz.questions.length > 0 ? { ...quiz, status: 'published' } : quiz,
+          ),
+        });
       },
 
       recordQuizAttempt: (quizId, answers) => {
         const quiz = get().quizzes.find((item) => item.id === quizId);
         if (!quiz || quiz.status !== 'published') return null;
+        const { role, enrolledClassIds } = get();
+        if (role === 'student' && !enrolledClassIds.includes(quiz.classId)) return null;
         const scorePct = scoreQuiz(answers, quiz.questions.map((question) => question.answerIndex));
         const attempt: QuizAttempt = {
           id: uid('qattempt'),
@@ -466,6 +489,11 @@ export const useCampusStore = create<CampusState>()(
       startAttempt: (taskId, classId) => {
         const task = getTask(taskId);
         if (!task) throw new Error(`Unknown task: ${taskId}`);
+        const { role, enrolledClassIds, classes } = get();
+        if (!classes.some((item) => item.id === classId)) throw new Error(`Unknown class: ${classId}`);
+        if (role === 'student' && !enrolledClassIds.includes(classId)) {
+          throw new Error('You are not enrolled in this class.');
+        }
         const existing = get().attempts.find(
           (attempt) =>
             attempt.taskId === taskId &&
@@ -497,6 +525,7 @@ export const useCampusStore = create<CampusState>()(
         const task = getTask(taskId);
         const attempt = get().attempts.find((item) => item.id === attemptId);
         if (!task || !attempt) return null;
+        if (get().role === 'student' && attempt.studentId !== get().currentUserId) return null;
         const result = applyTaskAction(task, attempt, toolId, partId);
         if (result.outcome === 'ignored') return result;
         set({
@@ -510,6 +539,7 @@ export const useCampusStore = create<CampusState>()(
         const task = getTask(taskId);
         const attempt = get().attempts.find((item) => item.id === attemptId);
         if (!task || !attempt) return;
+        if (get().role === 'student' && attempt.studentId !== get().currentUserId) return;
         const updated = addHintLog(task, attempt);
         set({ attempts: get().attempts.map((item) => (item.id === attemptId ? updated : item)) });
       },
@@ -517,12 +547,14 @@ export const useCampusStore = create<CampusState>()(
       submitAttemptToInstructor: (attemptId) => {
         const target = get().attempts.find((attempt) => attempt.id === attemptId);
         if (!target || !target.completed || target.status !== 'in_progress') return;
+        if (get().role === 'student' && target.studentId !== get().currentUserId) return;
         set({
           attempts: get().attempts.map((attempt) => (attempt.id === attemptId ? submitAttemptPure(attempt) : attempt)),
         });
       },
 
       gradeAttempt: (attemptId, status, comment) => {
+        if (!isStaff(get().role)) return;
         const target = get().attempts.find((attempt) => attempt.id === attemptId);
         if (!target || (target.status !== 'submitted' && target.status !== 'returned')) return;
         set({
@@ -535,6 +567,7 @@ export const useCampusStore = create<CampusState>()(
       },
 
       toggleTaskAssignment: (classId, taskId) => {
+        if (!isStaff(get().role)) return;
         const existing = get().taskAssignments.some((item) => item.classId === classId && item.taskId === taskId);
         set({
           taskAssignments: existing
@@ -544,7 +577,10 @@ export const useCampusStore = create<CampusState>()(
       },
 
       markLessonRead: (materialId) => {
-        const { lessonReads, currentUserId } = get();
+        const { lessonReads, currentUserId, role, enrolledClassIds, materials } = get();
+        const material = materials.find((item) => item.id === materialId);
+        if (!material) return;
+        if (role === 'student' && !enrolledClassIds.includes(material.classId)) return;
         if (lessonReads.some((read) => read.materialId === materialId && read.studentId === currentUserId)) return;
         set({ lessonReads: [...lessonReads, { materialId, studentId: currentUserId, readAt: nowIso() }] });
       },
