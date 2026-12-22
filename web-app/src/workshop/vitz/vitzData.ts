@@ -11,7 +11,12 @@ export type VitzFaultId =
   | 'clogged_air_filter'
   | 'faulty_coil_2'
   | 'stuck_thermostat'
-  | 'weak_battery';
+  | 'weak_battery'
+  | 'main_fuse_blown'
+  | 'loose_ground'
+  | 'alternator_overcharge'
+  | 'open_ckp'
+  | 'faulty_fuel_pump';
 
 export interface VitzFaultDefinition {
   id: VitzFaultId;
@@ -72,6 +77,41 @@ export const VITZ_FAULTS: Record<VitzFaultId, VitzFaultDefinition> = {
     labelAm: 'ደካማ 12V ባትሪ / ቻርጅ',
     affectedPart: 'battery',
   },
+  main_fuse_blown: {
+    id: 'main_fuse_blown',
+    dtc: 'P0562',
+    labelEn: 'Blown 40A main fuse',
+    labelAm: 'የተቃጠለ 40A ዋና ፊውዝ',
+    affectedPart: 'fuse_box',
+  },
+  loose_ground: {
+    id: 'loose_ground',
+    dtc: 'P0562',
+    labelEn: 'Loose / high-resistance ground strap',
+    labelAm: 'የላላ ወይም ከፍተኛ ተቃውሞ ያለው የመሬት ገመድ',
+    affectedPart: 'batteryNegative',
+  },
+  alternator_overcharge: {
+    id: 'alternator_overcharge',
+    dtc: 'P0563',
+    labelEn: 'Alternator overcharging',
+    labelAm: 'አልተርኔተር ከመጠን በላይ እየሞላ',
+    affectedPart: 'alternator',
+  },
+  open_ckp: {
+    id: 'open_ckp',
+    dtc: 'P0335',
+    labelEn: 'Open crankshaft position sensor',
+    labelAm: 'የተቋረጠ የክራንክሻፍት ፖዚሽን ሴንሰር',
+    affectedPart: 'ckp_sensor',
+  },
+  faulty_fuel_pump: {
+    id: 'faulty_fuel_pump',
+    dtc: 'P0087',
+    labelEn: 'Faulty fuel pump (low rail pressure)',
+    labelAm: 'የተበላሸ የነዳጅ ፓምፕ (ዝቅተኛ የሬል ግፊት)',
+    affectedPart: 'fuel_pump',
+  },
 };
 
 export interface VitzTelemetryInput {
@@ -118,7 +158,14 @@ export function computeVitzTelemetry(input: VitzTelemetryInput): VitzTelemetry {
   const throttle = clamp(Number.isFinite(input.throttlePct) ? input.throttlePct : 0, 0, 100);
   const seconds = Math.max(0, input.secondsSinceStart ?? 0);
   const fault = VITZ_FAULTS[input.fault] ?? VITZ_FAULTS.healthy;
-  const engineOn = input.engineOn;
+  // Electrical supply, ground, CKP and fuel-pump faults keep the engine from
+  // running even when the key is held in the Running position.
+  const blocksRun =
+    input.fault === 'main_fuse_blown' ||
+    input.fault === 'loose_ground' ||
+    input.fault === 'open_ckp' ||
+    input.fault === 'faulty_fuel_pump';
+  const engineOn = input.engineOn && !blocksRun;
 
   let rpm = engineOn ? VITZ_SPECS.idleRpm + (VITZ_SPECS.wotRpm - VITZ_SPECS.idleRpm) * (throttle / 100) : 0;
   if (engineOn && input.fault === 'faulty_coil_2') rpm *= 0.97;
@@ -130,9 +177,25 @@ export function computeVitzTelemetry(input: VitzTelemetryInput): VitzTelemetry {
   else coolantC = Math.min(VITZ_SPECS.healthyCoolantC, VITZ_SPECS.ambientC + seconds * 0.8);
 
   const weak = input.fault === 'weak_battery';
-  const batteryV = engineOn
-    ? weak ? 12.9 : VITZ_SPECS.batteryChargingV
-    : weak ? 11.8 : VITZ_SPECS.batteryRestingV;
+  const overcharge = input.fault === 'alternator_overcharge';
+  const fuseBlown = input.fault === 'main_fuse_blown';
+  const looseGround = input.fault === 'loose_ground';
+  let batteryV: number;
+  if (engineOn) {
+    if (overcharge) batteryV = 15.4;
+    else if (weak) batteryV = 12.9;
+    else if (fuseBlown) batteryV = 12.5;
+    else if (looseGround) batteryV = 12.2;
+    else batteryV = VITZ_SPECS.batteryChargingV;
+  } else if (weak) {
+    batteryV = 11.8;
+  } else if (looseGround) {
+    batteryV = 11.9;
+  } else if (fuseBlown) {
+    batteryV = 12.3;
+  } else {
+    batteryV = VITZ_SPECS.batteryRestingV;
+  }
 
   const stftPct = engineOn
     ? input.fault === 'clogged_air_filter'
@@ -146,7 +209,7 @@ export function computeVitzTelemetry(input: VitzTelemetryInput): VitzTelemetry {
   const dtcs = fault.dtc ? [fault.dtc] : [];
   const warningLights: VitzTelemetry['warningLights'] = [];
   if (dtcs.length > 0) warningLights.push('check_engine');
-  if (weak) warningLights.push('battery');
+  if (weak || overcharge || fuseBlown || looseGround) warningLights.push('battery');
   if (coolantC >= 105) warningLights.push('coolant_temp');
 
   return {

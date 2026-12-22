@@ -1,9 +1,30 @@
 ﻿import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
+import type { KeyState } from '../lab/engine/circuit';
 import type { CameraView, WorkshopPartId } from './workshopData';
 import { pistonTravel, valveLift } from './engineKinematics';
 import { explodeOffset, explodedPosition, isPartVisible } from './sceneControls';
+import type { VitzFaultId } from './vitz/vitzData';
+import {
+  computeElectricalSnapshot,
+  type ElectricalSnapshot,
+} from './vitz/electricalSystem';
+import {
+  GaugeClusterTexture,
+  createFloorTexture,
+  createFlakeBumpTexture,
+  createStudioEnvironment,
+  createValveCoverTexture,
+  isSoftwareWebGL,
+  type EnvironmentBundle,
+} from './scene/textures';
+import { WorkshopAudio } from './scene/audio';
+import { buildElectricalHarness, type HarnessHandles } from './scene/electricalHarness';
+import { buildEngineAssembly, type EngineAssemblyHandles } from './scene/engineAssembly';
+
+export type SceneViewMode = 'normal' | 'ghost' | 'cutaway' | 'wire';
 
 export interface WorkshopSceneProps {
   selectedPart: WorkshopPartId | null;
@@ -14,8 +35,21 @@ export interface WorkshopSceneProps {
   openDoors: boolean;
   openTrunk: boolean;
   xray: boolean;
+  /** Normal / Ghost body / Engine cutaway / Wire-flow emphasis. Overrides xray. */
+  sceneMode?: SceneViewMode;
   cameraView: CameraView;
   warningOn: boolean;
+  /** Ignition key state from the workshop simulation. */
+  keyState?: KeyState;
+  /** Active simulated fault scenario. */
+  vitzFault?: VitzFaultId;
+  throttlePct?: number;
+  coolantC?: number;
+  fanSpeedPct?: number;
+  /** True while the oil-change practical is draining oil. */
+  oilDraining?: boolean;
+  /** Mute the procedural engine/relay audio. */
+  audioEnabled?: boolean;
   /** Drives the four-stroke piston/valve/crankshaft animation. */
   engineRunning: boolean;
   /** Low-beam headlights, modelled with emissive lenses and a soft ground glow. */
@@ -49,13 +83,35 @@ interface SceneHandles {
   leftDoorTarget: number;
   rightDoorTarget: number;
   trunkTarget: number;
-  bodyMaterials: THREE.MeshStandardMaterial[];
-  glassMaterials: THREE.MeshStandardMaterial[];
+  bodyMaterials: THREE.MeshPhysicalMaterial[];
+  glassMaterials: THREE.MeshPhysicalMaterial[];
+  cutawayMaterials: THREE.MeshStandardMaterial[];
   warningMaterial: THREE.MeshStandardMaterial | null;
   animationId: number;
   xray: boolean;
+  sceneMode: SceneViewMode;
   exploded: boolean;
   engineRunning: boolean;
+  keyState: KeyState;
+  vitzFault: VitzFaultId;
+  throttlePct: number;
+  coolantC: number;
+  fanSpeedPct: number;
+  oilDraining: boolean;
+  audioEnabled: boolean;
+  electrical: ElectricalSnapshot;
+  electricalKey: string;
+  gauge: GaugeClusterTexture | null;
+  gaugeTimer: number;
+  engineAssembly: EngineAssemblyHandles;
+  harness: HarnessHandles;
+  audio: WorkshopAudio;
+  steering: THREE.Group | null;
+  wheelMeshes: THREE.Group[];
+  brakeDiscs: THREE.Mesh[];
+  caliperMeshes: THREE.Mesh[];
+  environment: EnvironmentBundle;
+  softwareRenderer: boolean;
   pistons: THREE.Mesh[];
   valves: THREE.Mesh[];
   crankshaft: THREE.Object3D;
@@ -113,8 +169,16 @@ export default function WorkshopScene({
   openDoors,
   openTrunk,
   xray,
+  sceneMode,
   cameraView,
   warningOn,
+  keyState = 'off',
+  vitzFault = 'healthy',
+  throttlePct = 0,
+  coolantC = 28,
+  fanSpeedPct = 0,
+  oilDraining = false,
+  audioEnabled = true,
   engineRunning,
   headlightsOn = false,
   hazardOn = false,
@@ -152,9 +216,12 @@ export default function WorkshopScene({
       antialias: true,
       powerPreference: 'high-performance',
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const softwareRenderer = isSoftwareWebGL(renderer.getContext());
+    renderer.setPixelRatio(
+      softwareRenderer ? 1 : Math.min(window.devicePixelRatio || 1, 2),
+    );
     renderer.setSize(width, height, false);
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = !softwareRenderer;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -169,17 +236,31 @@ export default function WorkshopScene({
     container.appendChild(canvas);
 
     const partMeshes = new Map<WorkshopPartId, THREE.Mesh[]>();
-    const bodyMaterials: THREE.MeshStandardMaterial[] = [];
-    const glassMaterials: THREE.MeshStandardMaterial[] = [];
+    const bodyMaterials: THREE.MeshPhysicalMaterial[] = [];
+    const glassMaterials: THREE.MeshPhysicalMaterial[] = [];
+    const cutawayMaterials: THREE.MeshStandardMaterial[] = [];
     const anchors = new THREE.Group();
     anchors.name = 'workshop-anchors';
     scene.add(anchors);
 
-    const makeBodyMaterial = (color = 0x17466f): THREE.MeshStandardMaterial => {
-      const material = new THREE.MeshStandardMaterial({
+    const environment = createStudioEnvironment(renderer);
+    if (environment.envMap) {
+      scene.environment = environment.envMap;
+      scene.environmentIntensity = 0.85;
+    }
+    const flakeBump = createFlakeBumpTexture();
+
+    const makeBodyMaterial = (color = 0x17466f): THREE.MeshPhysicalMaterial => {
+      const material = new THREE.MeshPhysicalMaterial({
         color,
-        metalness: 0.5,
-        roughness: 0.36,
+        metalness: 0.58,
+        roughness: 0.32,
+        clearcoat: 1,
+        clearcoatRoughness: 0.06,
+        ior: 1.5,
+        envMapIntensity: 1.15,
+        bumpMap: flakeBump ?? null,
+        bumpScale: 0.008,
       });
       bodyMaterials.push(material);
       return material;
@@ -324,10 +405,14 @@ export default function WorkshopScene({
       return mesh;
     };
 
-    const glassMaterial = new THREE.MeshStandardMaterial({
+    const glassMaterial = new THREE.MeshPhysicalMaterial({
       color: 0x0b2033,
-      metalness: 0.55,
-      roughness: 0.08,
+      metalness: 0.08,
+      roughness: 0.05,
+      clearcoat: 1,
+      clearcoatRoughness: 0.04,
+      ior: 1.52,
+      envMapIntensity: 1.4,
       transparent: true,
       opacity: 0.42,
       depthWrite: false,
@@ -336,9 +421,17 @@ export default function WorkshopScene({
     glassMaterials.push(glassMaterial);
 
     // ---------------------------------------------------------------- Workshop
+    const floorTexture = createFloorTexture();
+    if (floorTexture) floorTexture.anisotropy = renderer.capabilities.getMaxAnisotropy();
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(30, 30),
-      new THREE.MeshStandardMaterial({ color: 0x0d1721, roughness: 0.95 }),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: floorTexture,
+        roughness: 0.52,
+        metalness: 0.18,
+        envMapIntensity: 0.7,
+      }),
     );
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
@@ -346,7 +439,39 @@ export default function WorkshopScene({
 
     const grid = new THREE.GridHelper(24, 24, 0x1e3a5f, 0x122232);
     grid.position.y = 0.002;
+    grid.material.transparent = true;
+    grid.material.opacity = 0.28;
+    grid.material.depthWrite = false;
     scene.add(grid);
+
+    // Soft radial contact shadow beneath the four tires.
+    const contactCanvas = document.createElement('canvas');
+    contactCanvas.width = 256;
+    contactCanvas.height = 256;
+    const contactCtx = contactCanvas.getContext('2d');
+    let contactTexture: THREE.CanvasTexture | null = null;
+    if (contactCtx) {
+      const grad = contactCtx.createRadialGradient(128, 128, 22, 128, 128, 126);
+      grad.addColorStop(0, 'rgba(0,0,0,0.72)');
+      grad.addColorStop(0.55, 'rgba(0,0,0,0.4)');
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      contactCtx.fillStyle = grad;
+      contactCtx.fillRect(0, 0, 256, 256);
+      contactTexture = new THREE.CanvasTexture(contactCanvas);
+    }
+    const contactShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(5.6, 2.9),
+      new THREE.MeshBasicMaterial({
+        map: contactTexture,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      }),
+    );
+    contactShadow.rotation.x = -Math.PI / 2;
+    contactShadow.position.set(-0.05, 0.006, 0);
+    contactShadow.renderOrder = 1;
+    scene.add(contactShadow);
 
     const wallMaterial = new THREE.MeshStandardMaterial({ color: 0x0b1520, roughness: 0.9 });
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(22, 7, 0.2), wallMaterial);
@@ -373,29 +498,54 @@ export default function WorkshopScene({
     scene.add(cabinet);
 
     // ---------------------------------------------------------------- Lighting
-    scene.add(new THREE.HemisphereLight(0xa9c8ff, 0x0a1018, 0.9));
-    scene.add(new THREE.AmbientLight(0xffffff, 0.18));
+    // 3-point warm/cool workshop rig + studio softboxes for clearcoat.
+    scene.add(new THREE.HemisphereLight(0xbcd6ff, 0x0b1016, 1.05));
+    scene.add(new THREE.AmbientLight(0xffffff, 0.12));
 
-    const keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
-    keyLight.position.set(5, 9, 6);
-    keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(1024, 1024);
-    keyLight.shadow.camera.left = -8;
-    keyLight.shadow.camera.right = 8;
-    keyLight.shadow.camera.top = 8;
-    keyLight.shadow.camera.bottom = -8;
-    keyLight.shadow.camera.near = 0.5;
-    keyLight.shadow.camera.far = 30;
+    const keyLight = new THREE.DirectionalLight(0xfff1df, 3.1);
+    keyLight.position.set(5, 8, 6);
+    keyLight.castShadow = !softwareRenderer;
+    keyLight.shadow.mapSize.set(softwareRenderer ? 512 : 2048, softwareRenderer ? 512 : 2048);
+    keyLight.shadow.camera.left = -3.8;
+    keyLight.shadow.camera.right = 3.8;
+    keyLight.shadow.camera.top = 3.8;
+    keyLight.shadow.camera.bottom = -3.8;
+    keyLight.shadow.camera.near = 1;
+    keyLight.shadow.camera.far = 24;
+    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.normalBias = 0.02;
     scene.add(keyLight);
     scene.add(keyLight.target);
 
-    const fillLight = new THREE.PointLight(0x7dd3fc, 18, 14);
+    const rimLight = new THREE.DirectionalLight(0x8fb6ff, 1.9);
+    rimLight.position.set(-4.5, 4, -6);
+    scene.add(rimLight);
+
+    const fillLight = new THREE.PointLight(0x7dd3fc, 10, 14);
     fillLight.position.set(-2, 3.6, 2.5);
     scene.add(fillLight);
 
     const warmLight = new THREE.PointLight(0xf59e0b, 8, 8);
     warmLight.position.set(-5, 2.8, -3.5);
     scene.add(warmLight);
+
+    const engineBayLight = new THREE.PointLight(0xffe4bd, 12, 5.5, 2);
+    engineBayLight.position.set(1.25, 2.0, 0.18);
+    scene.add(engineBayLight);
+
+    try {
+      RectAreaLightUniformsLib.init();
+      const softboxA = new THREE.RectAreaLight(0xfff7ed, 6.5, 4.2, 2.0);
+      softboxA.position.set(0.4, 4.3, 1.6);
+      softboxA.lookAt(0, 0.7, 0);
+      scene.add(softboxA);
+      const softboxB = new THREE.RectAreaLight(0xdbeafe, 4.2, 3.2, 1.6);
+      softboxB.position.set(-2.6, 3.9, -2.0);
+      softboxB.lookAt(0.2, 0.8, 0);
+      scene.add(softboxB);
+    } catch {
+      // RectAreaLight is optional; directional/point lights still light the bay.
+    }
 
     const car = new THREE.Group();
     car.name = 'vitz-xp130-inspired-hatchback';
@@ -727,12 +877,26 @@ export default function WorkshopScene({
     car.add(rearPlate);
 
     // ---------------------------------------------------------------- Engine bay
+    const castAluminum = new THREE.MeshStandardMaterial({
+      color: 0x8d98a6,
+      metalness: 0.78,
+      roughness: 0.34,
+      envMapIntensity: 0.95,
+    });
+    const valveCoverMat = new THREE.MeshStandardMaterial({
+      color: 0xd7dde4,
+      metalness: 0.8,
+      roughness: 0.3,
+      map: createValveCoverTexture(),
+      envMapIntensity: 1.0,
+    });
+    cutawayMaterials.push(castAluminum, valveCoverMat);
     const engineBlock = roundedBox(
       0.46,
       0.34,
       0.5,
       0.035,
-      makeMaterial(0x4a5563, 0.68, 0.42),
+      castAluminum,
       'engineBlock',
       5,
     );
@@ -749,7 +913,7 @@ export default function WorkshopScene({
       0.12,
       0.48,
       0.03,
-      makeMaterial(0x9aa6b2, 0.82, 0.3),
+      valveCoverMat,
       'valveCover',
       5,
     );
@@ -1215,6 +1379,8 @@ export default function WorkshopScene({
 
     // ---------------------------------------------------------------- Wheels and brakes
     const wheels: THREE.Group[] = [];
+    const brakeDiscs: THREE.Mesh[] = [];
+    const caliperMeshes: THREE.Mesh[] = [];
     const wheelDefinitions: Array<[number, number, 1 | -1]> = [
       [1.33, 0.32, 1],
       [1.33, 0.32, -1],
@@ -1271,10 +1437,12 @@ export default function WorkshopScene({
       brakeDisc.rotation.x = Math.PI / 2;
       brakeDisc.position.set(axleX, axleY, side * 0.7);
       car.add(brakeDisc);
+      brakeDiscs.push(brakeDisc);
 
       const caliper = roundedBox(0.09, 0.17, 0.1, 0.025, caliperMaterial, 'brakeCaliper', 4);
       caliper.position.set(axleX + 0.12, axleY + 0.1, side * 0.7);
       car.add(caliper);
+      caliperMeshes.push(caliper);
 
       const archTrim = new THREE.Mesh(
         new THREE.TorusGeometry(0.43, 0.022, 8, 32, Math.PI),
@@ -1321,15 +1489,18 @@ export default function WorkshopScene({
     );
     instrumentHousing.position.set(0.525, 1.09, 0.35);
     car.add(instrumentHousing);
-    for (const z of [0.27, 0.43]) {
-      const gauge = cylinder(0.055, 0.055, 0.012, makeMaterial(0x0f172a, 0.25, 0.4), 'dashboard', 20);
-      gauge.rotation.z = Math.PI / 2;
-      gauge.position.set(0.5, 1.09, z);
-      car.add(gauge);
-      const needle = box(0.006, 0.04, 0.008, makeMaterial(0xf59e0b, 0.2, 0.4), 'dashboard');
-      needle.position.set(0.492, 1.105, z);
-      needle.rotation.x = 0.5;
-      car.add(needle);
+
+    // Live procedurally drawn gauge cluster (RPM, speed, coolant, voltage, lamps).
+    const gauge = new GaugeClusterTexture();
+    if (gauge.texture) {
+      const gaugeMaterial = new THREE.MeshBasicMaterial({
+        map: gauge.texture,
+        toneMapped: false,
+      });
+      const gaugeFace = new THREE.Mesh(new THREE.PlaneGeometry(0.37, 0.15), gaugeMaterial);
+      gaugeFace.rotation.y = -Math.PI / 2;
+      gaugeFace.position.set(0.503, 1.095, 0.35);
+      addPartMesh(car, 'dashboard', gaugeFace);
     }
 
     const screenMaterial = new THREE.MeshStandardMaterial({
@@ -1359,9 +1530,11 @@ export default function WorkshopScene({
     steeringGroup.position.set(0.32, 1.1, 0.38);
     steeringGroup.rotation.z = 0.18;
     car.add(steeringGroup);
+    const steeringMount = new THREE.Group();
+    steeringMount.rotation.y = Math.PI / 2;
+    steeringGroup.add(steeringMount);
     const wheelSub = new THREE.Group();
-    wheelSub.rotation.y = Math.PI / 2;
-    steeringGroup.add(wheelSub);
+    steeringMount.add(wheelSub);
     const steeringRim = new THREE.Mesh(
       new THREE.TorusGeometry(0.17, 0.024, 10, 28),
       makeMaterial(0x111827, 0.2, 0.7),
@@ -1531,9 +1704,29 @@ export default function WorkshopScene({
     blackMarker.raycast = () => undefined;
     car.add(blackMarker);
 
+    // Detailed routed harness and animated engine internals.
+    const registerExternal = (partId: WorkshopPartId, mesh: THREE.Mesh): void => {
+      const existing = partMeshes.get(partId);
+      if (existing) existing.push(mesh);
+      else partMeshes.set(partId, [mesh]);
+    };
+    const harness = buildElectricalHarness({ car, register: registerExternal });
+    const engineAssembly = buildEngineAssembly({ car, register: registerExternal });
+    const audio = new WorkshopAudio();
+    audio.setEnabled(audioEnabled);
+
     for (const meshes of partMeshes.values()) {
       for (const mesh of meshes) mesh.userData.basePosition = mesh.position.clone();
     }
+
+    const initialRpm = keyState === 'running' ? 750 + throttlePct * 47.5 : 0;
+    const electrical = computeElectricalSnapshot({
+      keyState,
+      fault: vitzFault,
+      throttlePct,
+      rpm: initialRpm,
+    });
+    const electricalKey = `${keyState}|${vitzFault}|${throttlePct}|${Math.round(initialRpm / 50)}`;
 
     const spherical = new THREE.Spherical().setFromVector3(camera.position.clone().sub(target));
     const clamp = (value: number, min: number, max: number): number =>
@@ -1563,11 +1756,33 @@ export default function WorkshopScene({
       trunkTarget: 0,
       bodyMaterials,
       glassMaterials,
+      cutawayMaterials,
       warningMaterial,
       animationId: 0,
       xray: false,
+      sceneMode: sceneMode ?? (xray ? 'ghost' : 'normal'),
       exploded: false,
       engineRunning: false,
+      keyState,
+      vitzFault,
+      throttlePct,
+      coolantC,
+      fanSpeedPct,
+      oilDraining,
+      audioEnabled,
+      electrical,
+      electricalKey,
+      gauge,
+      gaugeTimer: 0,
+      engineAssembly,
+      harness,
+      audio,
+      steering: wheelSub,
+      wheelMeshes: wheels,
+      brakeDiscs,
+      caliperMeshes,
+      environment,
+      softwareRenderer,
       pistons: pistonMeshes,
       valves: valveMeshes,
       crankshaft: crankGroup,
@@ -1733,35 +1948,97 @@ export default function WorkshopScene({
     let crankAngle = 0;
     const clock = new THREE.Clock();
     const zeroOffset = { x: 0, y: 0, z: 0 };
+    let prevKeyState: KeyState = keyState;
     const animate = (): void => {
       handles.animationId = requestAnimationFrame(animate);
       const delta = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.elapsedTime;
 
-      hood.rotation.z = THREE.MathUtils.lerp(hood.rotation.z, handles.hoodTarget, 0.14);
-      leftDoor.rotation.y = THREE.MathUtils.lerp(
+      hood.rotation.z = THREE.MathUtils.damp(hood.rotation.z, handles.hoodTarget, 7, delta);
+      leftDoor.rotation.y = THREE.MathUtils.damp(
         leftDoor.rotation.y,
         handles.leftDoorTarget,
-        0.14,
+        7,
+        delta,
       );
-      rightDoor.rotation.y = THREE.MathUtils.lerp(
+      rightDoor.rotation.y = THREE.MathUtils.damp(
         rightDoor.rotation.y,
         handles.rightDoorTarget,
-        0.14,
+        7,
+        delta,
       );
-      trunk.rotation.z = THREE.MathUtils.lerp(trunk.rotation.z, handles.trunkTarget, 0.14);
+      trunk.rotation.z = THREE.MathUtils.damp(trunk.rotation.z, handles.trunkTarget, 7, delta);
 
-      if (handles.engineRunning) {
-        crankAngle = (crankAngle + delta * 170) % 720;
-        crankGroup.rotation.x = (crankAngle * Math.PI) / 180;
-        fan.rotation.x += delta * 9;
+      // Recompute the electrical solver only when its inputs change.
+      const key = handles.keyState;
+      const targetRpm =
+        key === 'running'
+          ? (750 + Math.min(100, Math.max(0, handles.throttlePct)) * 47.5) *
+            (handles.vitzFault === 'faulty_coil_2' ? 0.97 : 1)
+          : 0;
+      const liveKey = `${key}|${handles.vitzFault}|${handles.throttlePct}|${Math.round(targetRpm / 50)}`;
+      if (liveKey !== handles.electricalKey) {
+        handles.electricalKey = liveKey;
+        handles.electrical = computeElectricalSnapshot({
+          keyState: key,
+          fault: handles.vitzFault,
+          throttlePct: handles.throttlePct,
+          rpm: targetRpm,
+        });
+      }
+      const snapshot = handles.electrical;
+      const canRun = snapshot.canRun;
+      const cranking = key === 'cranking';
+      const crankingTurns = cranking && snapshot.starterCurrentA > 0;
+      const running = key === 'running' && canRun && handles.engineRunning;
+
+      if (running) {
+        const degPerSec = 180 + (targetRpm / 5500) * 2880;
+        crankAngle = (crankAngle + delta * degPerSec) % 720;
+      } else if (crankingTurns) {
+        crankAngle = (crankAngle + delta * 230) % 720;
+      }
+      crankGroup.rotation.x = (crankAngle * Math.PI) / 180;
+
+      // Radiator fan ramps with the simulated fan command.
+      const fanSpeed = handles.fanSpeedPct > 0 ? handles.fanSpeedPct / 100 : 0.06;
+      fan.rotation.x += delta * fanSpeed * (running ? 24 : cranking ? 8 : 2);
+
+      // Wheels and ventilated brake rotors spin when the simulated car is driving.
+      if (running) {
+        const spin = (2 + (targetRpm / 5500) * 16) * delta;
+        for (const wheel of handles.wheelMeshes) wheel.rotation.z -= spin;
+        for (const disc of handles.brakeDiscs) disc.rotation.z -= spin;
+      }
+
+      // Idle / high-RPM / misfire body shake.
+      if (running) {
+        const misfire = handles.vitzFault === 'faulty_coil_2';
+        const amp = (misfire ? 0.0035 : 0.0011) + (targetRpm / 5500) * 0.0016;
+        car.position.y = Math.sin(elapsed * (misfire ? 27 : 42)) * amp;
+        car.rotation.z = Math.sin(elapsed * (misfire ? 19 : 31)) * amp * 0.35;
+      } else {
+        car.position.y = THREE.MathUtils.lerp(car.position.y, 0, 0.2);
+        car.rotation.z = THREE.MathUtils.lerp(car.rotation.z, 0, 0.2);
+      }
+
+      if (handles.steering) {
+        const steerTarget = running
+          ? Math.sin(elapsed * 0.8) * 0.1 * (0.3 + handles.throttlePct / 100)
+          : 0;
+        handles.steering.rotation.z = THREE.MathUtils.damp(
+          handles.steering.rotation.z,
+          steerTarget,
+          3,
+          delta,
+        );
       }
 
       const pistonOffset = handles.exploded ? explodeOffset('pistons') : zeroOffset;
       handles.pistons.forEach((piston, index) => {
         const base = piston.userData.basePosition as THREE.Vector3 | undefined;
         if (!base) return;
-        const travel = pistonTravel(crankAngle, index);
+        const travel = running || crankingTurns ? pistonTravel(crankAngle, index) : 0.5;
         piston.position.set(
           base.x + pistonOffset.x,
           base.y - travel * 0.06 + pistonOffset.y,
@@ -1774,12 +2051,61 @@ export default function WorkshopScene({
         if (!base) return;
         const cylinderIndex = Math.floor(index / 2);
         const kind = index % 2 === 0 ? 'intake' : 'exhaust';
-        const lift = valveLift(crankAngle, cylinderIndex, kind);
+        const lift = running || crankingTurns ? valveLift(crankAngle, cylinderIndex, kind) : 0;
         valve.position.set(
           base.x + valveOffset.x,
           base.y - lift * 0.032 + valveOffset.y,
           base.z + valveOffset.z,
         );
+      });
+
+      handles.engineAssembly.update({
+        crankDeg: crankAngle,
+        rpm: targetRpm,
+        throttlePct: handles.throttlePct,
+        elapsed,
+        delta,
+        engineRunning: running,
+        cranking: crankingTurns,
+        misfire: handles.vitzFault === 'faulty_coil_2',
+        coil2Ok: snapshot.coil2Ok,
+        canRun,
+        cutaway: handles.sceneMode === 'cutaway',
+        oilDraining: handles.oilDraining,
+        coolantC: handles.coolantC,
+        fanSpeedPct: handles.fanSpeedPct,
+      });
+
+      handles.harness.update(snapshot, elapsed, delta);
+
+      handles.gaugeTimer -= delta;
+      if (handles.gauge && handles.gaugeTimer <= 0) {
+        handles.gaugeTimer = 0.1;
+        handles.gauge.update({
+          rpm: running ? targetRpm : 0,
+          coolantC: handles.coolantC,
+          batteryV: snapshot.batteryV,
+          speedKph: running ? Math.round((targetRpm / 5500) * 92) : 0,
+          fuelBar: running ? 3.6 : 3.8,
+          checkEngine: handles.vitzFault !== 'healthy',
+          batteryLamp:
+            !snapshot.mainFuseOk ||
+            !snapshot.groundOk ||
+            handles.vitzFault === 'weak_battery' ||
+            handles.vitzFault === 'alternator_overcharge',
+          tempLamp: handles.coolantC >= 105,
+        });
+      }
+
+      if (prevKeyState !== key) {
+        prevKeyState = key;
+        handles.audio.relayClick();
+      }
+      handles.audio.update({
+        keyState: key,
+        rpm: running ? targetRpm : 0,
+        misfire: handles.vitzFault === 'faulty_coil_2',
+        enabled: handles.audioEnabled,
       });
 
       const blink = handles.hazardOn
@@ -1795,9 +2121,21 @@ export default function WorkshopScene({
     };
     animate();
 
+    const unlockAudio = (): void => audio.unlock();
+    window.addEventListener('pointerdown', unlockAudio);
+
     return () => {
       cancelAnimationFrame(handles.animationId);
       sceneRef.current = null;
+      window.removeEventListener('pointerdown', unlockAudio);
+      handles.audio.dispose();
+      handles.harness.dispose();
+      handles.engineAssembly.dispose();
+      handles.gauge?.dispose();
+      environment.dispose();
+      flakeBump?.dispose();
+      floorTexture?.dispose();
+      contactTexture?.dispose();
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
@@ -1814,6 +2152,7 @@ export default function WorkshopScene({
         }
       });
       renderer.dispose();
+      if (environment.envMap) scene.environment = null;
       renderer.forceContextLoss();
       if (canvas.parentElement === container) container.removeChild(canvas);
     };
@@ -1847,19 +2186,70 @@ export default function WorkshopScene({
   useEffect(() => {
     const handles = sceneRef.current;
     if (!handles) return;
-    handles.xray = xray;
+    const mode = sceneMode ?? (xray ? 'ghost' : 'normal');
+    handles.sceneMode = mode;
+    handles.xray = mode === 'ghost';
+    const bodyOpacity = mode === 'ghost' ? 0.16 : mode === 'wire' ? 0.28 : 1;
+    const bodyTransparent = bodyOpacity < 1;
     for (const material of handles.bodyMaterials) {
-      material.transparent = xray;
-      material.opacity = xray ? 0.2 : 1;
-      material.depthWrite = !xray;
+      material.transparent = bodyTransparent;
+      material.opacity = bodyOpacity;
+      material.depthWrite = !bodyTransparent;
       material.needsUpdate = true;
     }
+    const glassOpacity = mode === 'ghost' ? 0.1 : mode === 'wire' ? 0.22 : 0.42;
     for (const material of handles.glassMaterials) {
-      material.opacity = xray ? 0.1 : 0.42;
+      material.opacity = glassOpacity;
       material.depthWrite = false;
       material.needsUpdate = true;
     }
-  }, [xray]);
+    const cutaway = mode === 'cutaway';
+    for (const material of handles.cutawayMaterials) {
+      material.transparent = cutaway;
+      material.opacity = cutaway ? 0.22 : 1;
+      material.depthWrite = !cutaway;
+      material.needsUpdate = true;
+    }
+  }, [sceneMode, xray]);
+
+  useEffect(() => {
+    const handles = sceneRef.current;
+    if (!handles) return;
+    handles.keyState = keyState;
+    handles.audio.unlock();
+  }, [keyState]);
+
+  useEffect(() => {
+    const handles = sceneRef.current;
+    if (!handles) return;
+    handles.vitzFault = vitzFault;
+  }, [vitzFault]);
+
+  useEffect(() => {
+    const handles = sceneRef.current;
+    if (!handles) return;
+    handles.throttlePct = throttlePct;
+  }, [throttlePct]);
+
+  useEffect(() => {
+    const handles = sceneRef.current;
+    if (!handles) return;
+    handles.coolantC = coolantC;
+    handles.fanSpeedPct = fanSpeedPct;
+  }, [coolantC, fanSpeedPct]);
+
+  useEffect(() => {
+    const handles = sceneRef.current;
+    if (!handles) return;
+    handles.oilDraining = oilDraining;
+  }, [oilDraining]);
+
+  useEffect(() => {
+    const handles = sceneRef.current;
+    if (!handles) return;
+    handles.audioEnabled = audioEnabled;
+    handles.audio.setEnabled(audioEnabled);
+  }, [audioEnabled]);
 
   useEffect(() => {
     const handles = sceneRef.current;

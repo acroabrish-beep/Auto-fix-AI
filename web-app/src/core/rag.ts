@@ -192,11 +192,15 @@ export function retrieve(
       const chunkTokens = new Set(tokenize(chunk.text));
       const hits = queryTokens.filter((token) => chunkTokens.has(token)).length;
       const lexical = queryTokens.length > 0 ? hits / queryTokens.length : 0;
-      return { ...chunk, score: 0.6 * cosine + 0.4 * lexical };
+      return { match: { ...chunk, score: 0.6 * cosine + 0.4 * lexical }, hits };
     })
-    .filter((match) => match.score >= minScore)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, options.topK ?? 3);
+    // Hashed embeddings can collide without sharing any real token. Require at
+    // least one lexical match (including bilingual glossary expansions) so an
+    // unrelated question is never "grounded" by a hash collision.
+    .filter(({ hits, match }) => hits > 0 && match.score >= minScore)
+    .sort((a, b) => b.match.score - a.match.score)
+    .slice(0, options.topK ?? 3)
+    .map(({ match }) => match);
 }
 
 export type SafetyCategory = 'high_voltage' | 'unsupported_jack' | 'fuel_ignition_spark';

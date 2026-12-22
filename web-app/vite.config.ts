@@ -10,4 +10,10 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./src"),
     },
   },
+  server: {
+    // Dev-only: the campus API (server.ts) runs separately; production serves both from one origin.
+    proxy: {
+      '/api': 'http://localhost:8787',
+    },
+  },
 })

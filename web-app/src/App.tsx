@@ -42,6 +42,23 @@ import { MechanicDashboard } from './pages/mechanic/MechanicDashboard';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 
 const WorkshopPage = React.lazy(() => import('./workshop/WorkshopPage'));
+const CampusDashboard = React.lazy(() => import('./pages/campus/CampusDashboard'));
+const CampusTutor = React.lazy(() => import('./pages/campus/CampusTutor'));
+const CampusWorkshop = React.lazy(() => import('./pages/campus/CampusWorkshop'));
+
+function CampusRoute({ children }: { children: React.ReactNode }) {
+  return (
+    <React.Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-[#070c14] text-sm text-slate-300">
+          Loading AutoFix Campus…
+        </div>
+      }
+    >
+      {children}
+    </React.Suspense>
+  );
+}
 
 const LandingPage = () => {
   const { t } = useTranslation();
@@ -103,6 +120,12 @@ function App() {
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
+
+        {/* AutoFix Campus LMS — public demo role switcher, no Appwrite login required */}
+        <Route path="/campus" element={<CampusRoute><CampusDashboard /></CampusRoute>} />
+        <Route path="/campus/workshop" element={<CampusRoute><CampusWorkshop /></CampusRoute>} />
+        <Route path="/campus/workshop/:taskId" element={<CampusRoute><CampusWorkshop /></CampusRoute>} />
+        <Route path="/campus/tutor" element={<CampusRoute><CampusTutor /></CampusRoute>} />
 
         <Route
           path="/dashboard"

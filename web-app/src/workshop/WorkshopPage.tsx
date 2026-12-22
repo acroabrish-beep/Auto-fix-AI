@@ -101,6 +101,8 @@ import {
   clearSimulatedObdCodes,
   scanSimulatedObd,
 } from './vitz/obdDiagnostics';
+import { computeElectricalSnapshot } from './vitz/electricalSystem';
+import type { SceneViewMode } from './WorkshopScene';
 import {
   createInspectionState,
   inspectPart,
@@ -370,6 +372,9 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
   const [storedCodes, setStoredCodes] = useState<string[]>([]);
   const [headlightsOn, setHeadlightsOn] = useState(false);
   const [hazardOn, setHazardOn] = useState(false);
+  const [sceneMode, setSceneMode] = useState<SceneViewMode>('normal');
+  const [audioEnabled, setAudioEnabled] = useState(true);
+  const [hudCollapsed, setHudCollapsed] = useState(false);
 
   const [meterMode, setMeterMode] = useState<MeterMode>('dc_voltage');
   const [activeProbe, setActiveProbe] = useState<'red' | 'black' | null>(null);
@@ -417,6 +422,28 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
       vitzTelemetry.warningLights.includes('coolant_temp')
     : warningOn;
   const sceneWarningOn = diagnosticsActive ? vitzTelemetry.warningLights.length > 0 : warningOn;
+  const sceneElectrical = useMemo(
+    () =>
+      computeElectricalSnapshot({
+        keyState,
+        fault: diagnosticsActive ? vitzFault : 'healthy',
+        throttlePct,
+        rpm: diagnosticsActive ? vitzTelemetry.rpm : 0,
+      }),
+    [keyState, diagnosticsActive, vitzFault, throttlePct, vitzTelemetry.rpm],
+  );
+  const oilDraining =
+    mode === 'oil' && !oilState.completed && OIL_CHANGE_STEPS[oilState.stepIndex]?.id === 'drain-oil';
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'h' && event.key !== 'H') return;
+      const target = event.target as HTMLElement | null;
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      setHudCollapsed((value) => !value);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
   const clearBlockReason = clearObdBlockedReason({
     keyState,
     activeFault: vitzFault,
@@ -1003,7 +1030,11 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
           </button>
           <button
             type="button"
-            onClick={() => setXray((value) => !value)}
+            onClick={() => {
+              const next = !xray;
+              setXray(next);
+              setSceneMode(next ? 'ghost' : 'normal');
+            }}
             className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-2 text-[10px] font-semibold ${
               xray
                 ? 'border-cyan-400/40 bg-cyan-400/10 text-cyan-200'
@@ -1080,8 +1111,18 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
               openDoors={openDoors}
               openTrunk={openTrunk}
               xray={xray}
+              sceneMode={sceneMode}
               cameraView={cameraView}
               warningOn={sceneWarningOn}
+              keyState={keyState}
+              vitzFault={diagnosticsActive ? vitzFault : 'healthy'}
+              throttlePct={throttlePct}
+              coolantC={diagnosticsActive ? vitzTelemetry.coolantC : 88}
+              fanSpeedPct={
+                diagnosticsActive ? vitzTelemetry.fanSpeedPct : keyState === 'running' ? 40 : 0
+              }
+              oilDraining={oilDraining}
+              audioEnabled={audioEnabled}
               engineRunning={keyState === 'running'}
               headlightsOn={headlightsOn}
               hazardOn={hazardOn}
@@ -1180,9 +1221,73 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
             >
               {isFullscreen ? 'Full screen ON' : 'Full screen off'}
             </span>
+            <button
+              type="button"
+              aria-pressed={hudCollapsed}
+              onClick={() => setHudCollapsed((v) => !v)}
+              className="rounded-full border border-white/15 bg-black/50 px-2 py-0.5 text-[8px] font-bold uppercase tracking-wide text-slate-300 hover:bg-black/70 sm:text-[9px]"
+            >
+              {hudCollapsed ? 'Show HUD (H)' : 'Hide HUD (H)'}
+            </button>
           </div>
 
-          <div className="flex flex-wrap items-end justify-between gap-2">
+          <div
+            className={`pointer-events-auto flex-wrap items-center gap-1 ${
+              hudCollapsed ? 'hidden' : 'flex'
+            }`}
+          >
+            {(
+              [
+                ['normal', 'Normal view'],
+                ['ghost', 'Ghost X-ray'],
+                ['cutaway', 'Engine cutaway'],
+                ['wire', 'Wire flow'],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={sceneMode === value}
+                onClick={() => {
+                  setSceneMode(value);
+                  setXray(value === 'ghost');
+                }}
+                className={`min-h-[30px] touch-manipulation rounded-lg border px-2 py-1 text-[10px] font-semibold ${
+                  sceneMode === value
+                    ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-200'
+                    : 'border-white/10 bg-black/40 text-slate-300 hover:bg-black/60'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+            <button
+              type="button"
+              aria-pressed={audioEnabled}
+              aria-label={audioEnabled ? 'Mute engine audio' : 'Enable engine audio'}
+              onClick={() => setAudioEnabled((v) => !v)}
+              className={`min-h-[30px] touch-manipulation rounded-lg border px-2 py-1 text-[10px] font-semibold ${
+                audioEnabled
+                  ? 'border-emerald-400/40 bg-emerald-400/10 text-emerald-200'
+                  : 'border-white/10 bg-black/40 text-slate-400 hover:bg-black/60'
+              }`}
+            >
+              {audioEnabled ? 'Audio on' : 'Audio muted'}
+            </button>
+            <span className="ml-1 rounded-full border border-emerald-400/25 bg-black/60 px-2 py-0.5 font-mono text-[8px] text-emerald-200 sm:text-[9px]">
+              SIM · {sceneElectrical.batteryV.toFixed(1)} V · start{' '}
+              {sceneElectrical.starterCurrentA.toFixed(0)} A · alt{' '}
+              {sceneElectrical.alternatorA.toFixed(0)} A · ripple{' '}
+              {sceneElectrical.rippleMvAc} mV ·{' '}
+              {sceneElectrical.mainFuseOk ? 'fuse OK' : 'FUSE OPEN'}
+            </span>
+          </div>
+
+          <div
+            className={`${
+              hudCollapsed ? 'hidden' : 'flex'
+            } flex-wrap items-end justify-between gap-2`}
+          >
             <div className="pointer-events-auto flex max-w-full flex-wrap gap-1">
               {(Object.keys(CAMERA_VIEW_LABELS) as CameraView[]).map((view) => (
                 <button
