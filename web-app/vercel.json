@@ -1,4 +1,9 @@
 {
+  "functions": {
+    "api/campus/*.ts": {
+      "includeFiles": "node_modules/pdfjs-dist/**"
+    }
+  },
   "rewrites": [
     {
       "source": "/(.*)",

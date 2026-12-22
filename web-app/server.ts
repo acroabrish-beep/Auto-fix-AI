@@ -10,14 +10,17 @@
  * missing, the endpoint returns an error. It never invents pages or questions.
  */
 import { existsSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import multer from 'multer';
 import mammoth from 'mammoth';
+// Static import so Vercel's file tracing includes the native canvas package that
+// pdf.js looks up dynamically for DOMMatrix/Path2D/ImageData polyfills.
+import '@napi-rs/canvas';
 import { PDFParse } from 'pdf-parse';
-import { answerRagQuery, type RagDocument } from './src/core/rag';
-import { parsePagesFromText } from './src/core/pageText';
+import { answerRagQuery, type RagDocument } from './src/core/rag.js';
+import { parsePagesFromText } from './src/core/pageText.js';
 
 export { parsePagesFromText as splitTextPages };
 
@@ -402,13 +405,3 @@ export function createApp(): express.Express {
 
 export const app = createApp();
 export const PORT = Number(process.env.PORT || 8787);
-
-const isMain = process.argv[1] ? resolve(process.argv[1]) === fileURLToPath(import.meta.url) : false;
-if (isMain) {
-  app.listen(PORT, () => {
-    console.log(`AutoFix Campus API listening on http://localhost:${PORT}`);
-    if (!process.env.GEMINI_API_KEY) {
-      console.log('GEMINI_API_KEY is not set: quiz suggestion will return an honest 503; PDF extraction and RAG still work.');
-    }
-  });
-}

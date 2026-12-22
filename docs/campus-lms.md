@@ -58,12 +58,17 @@ Run it:
 
 ```powershell
 cd web-app
-npm run api        # API on http://localhost:8787
+npm run api        # API on http://localhost:8787 (api-server.ts)
 npm run dev        # Vite on http://localhost:5173 (proxies /api)
 ```
 
 `GEMINI_API_KEY` and `GEMINI_MODEL` are server-only environment variables. Never
 place them in `VITE_*` variables.
+
+On Vercel the same Express app is exposed as Node functions through
+`web-app/api/campus/*.ts`; `web-app/vercel.json` includes the pdf.js worker,
+fonts, cmaps and wasm assets needed for serverless PDF text extraction. Set
+`GEMINI_API_KEY` in the Vercel project environment to enable quiz suggestions.
 
 ## Offline behavior
 
