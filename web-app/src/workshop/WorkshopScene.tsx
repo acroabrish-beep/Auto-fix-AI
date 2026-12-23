@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import type { KeyState } from '../lab/engine/circuit';
-import type { CameraView, WorkshopPartId } from './workshopData';
+import type { CameraView, WorkshopPartId, WorkshopSystemId } from './workshopData';
 import { CAMERA_VIEW_PRESETS } from './workshopData';
 import { pistonTravel, valveLift } from './engineKinematics';
 import { explodeOffset, explodedPosition, isPartVisible } from './sceneControls';
@@ -26,6 +26,7 @@ import { buildElectricalHarness, type HarnessHandles } from './scene/electricalH
 import { buildEngineAssembly, type EngineAssemblyHandles } from './scene/engineAssembly';
 import { buildVitzExteriorDetails } from './scene/vitzDetails';
 import { boundingBoxForObjects, cameraFocusGoal, isObjectVisibleInHierarchy } from './scene/partFocus';
+import { createComponentLabels, type ComponentLabelHandles, type LabelMode } from './scene/componentLabels';
 
 export type SceneViewMode = 'normal' | 'ghost' | 'cutaway' | 'wire';
 
@@ -69,6 +70,10 @@ export interface WorkshopSceneProps {
   resetCameraTrigger?: number;
   /** Increment to focus the camera on the selected component. */
   focusCameraTrigger?: number;
+  /** Floating component-label visibility. */
+  labelMode?: LabelMode;
+  /** Restrict labels to one automotive system, or show all. */
+  labelSystem?: WorkshopSystemId | 'all';
   onSelectPart: (part: WorkshopPartId) => void;
 }
 
@@ -128,6 +133,10 @@ interface SceneHandles {
   headlightsOn: boolean;
   hazardOn: boolean;
   selectionBox: THREE.Box3Helper;
+  labels: ComponentLabelHandles;
+  labelMode: LabelMode;
+  labelSystem: WorkshopSystemId | 'all';
+  selectedPartId: WorkshopPartId | null;
 }
 
 /** Positions of the six electrical test points, used for probe markers. */
@@ -182,6 +191,8 @@ export default function WorkshopScene({
   hiddenParts,
   resetCameraTrigger = 0,
   focusCameraTrigger = 0,
+  labelMode = 'all',
+  labelSystem = 'all',
   onSelectPart,
 }: WorkshopSceneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -1787,6 +1798,13 @@ export default function WorkshopScene({
     };
     const harness = buildElectricalHarness({ car, register: registerExternal });
     const engineAssembly = buildEngineAssembly({ car, register: registerExternal });
+    const labels = createComponentLabels({
+      container,
+      scene,
+      car,
+      partMeshes,
+      onSelect: (partId) => selectRef.current(partId),
+    });
     const audio = new WorkshopAudio();
     audio.setEnabled(audioEnabled);
 
@@ -1878,6 +1896,10 @@ export default function WorkshopScene({
       headlightsOn: false,
       hazardOn: false,
       selectionBox,
+      labels,
+      labelMode,
+      labelSystem,
+      selectedPartId: selectedPart,
     };
     sceneRef.current = handles;
 
@@ -2071,6 +2093,7 @@ export default function WorkshopScene({
       camera.aspect = nextWidth / nextHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(nextWidth, nextHeight, false);
+      labels.setSize(nextWidth, nextHeight);
     };
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(handleResize);
@@ -2251,6 +2274,12 @@ export default function WorkshopScene({
         material.emissiveIntensity = blink;
       }
 
+      handles.labels.update(camera, {
+        mode: handles.labelMode,
+        system: handles.labelSystem,
+        selectedPart: handles.selectedPartId,
+        hoodOpen: handles.hoodTarget > 0.05,
+      });
       renderer.render(scene, camera);
     };
     animate();
@@ -2287,6 +2316,7 @@ export default function WorkshopScene({
         }
       });
       renderer.dispose();
+      labels.dispose();
       if (environment.envMap) scene.environment = null;
       renderer.forceContextLoss();
       if (canvas.parentElement === container) container.removeChild(canvas);
@@ -2454,7 +2484,18 @@ export default function WorkshopScene({
     } else {
       handles.selectionBox.visible = false;
     }
+    handles.selectedPartId = selectedPart;
   }, [selectedPart, taskTargetPart]);
+
+  useEffect(() => {
+    const handles = sceneRef.current;
+    if (handles) handles.labelMode = labelMode;
+  }, [labelMode]);
+
+  useEffect(() => {
+    const handles = sceneRef.current;
+    if (handles) handles.labelSystem = labelSystem;
+  }, [labelSystem]);
 
   useEffect(() => {
     const handles = sceneRef.current;
@@ -2495,7 +2536,7 @@ export default function WorkshopScene({
     setMarker(handles.markers.black, blackProbe);
   }, [redProbe, blackProbe]);
 
-  return <div ref={containerRef} className="h-full w-full" data-testid="workshop-canvas" />;
+  return <div ref={containerRef} className="relative h-full w-full" data-testid="workshop-canvas" />;
 }
 
 

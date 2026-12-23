@@ -60,6 +60,23 @@ feedback. `trainingStore.ts` persists progress under
 `autofix.workshop-training.v1`. Unsafe shortcuts past an intervening safety step
 are blocked and recorded as safety violations.
 
+## Floating component labels
+
+`scene/componentLabels.ts` uses Three.js `CSS2DRenderer` with labels anchored to
+real component positions in the vehicle hierarchy. They follow orbit, pan, zoom,
+camera presets and window resizes. Controls provide All / Selected / Off modes and
+a system filter. Visibility also considers camera distance, whether the hood is
+open, a practical far-side test and greedy screen-space overlap resolution.
+Label buttons are keyboard-focusable and select their component.
+
+## Performance
+
+The workshop and campus routes are lazy-loaded at the router. Heavy workshop
+panels (guided training and the Dzire simulator) are also imported on demand, and
+the 3D scene is a separate chunk. Component labels only update the DOM when at
+least one label is visible. No duplicate Three.js dependency or external asset
+was added.
+
 ## Simulation disclaimer
 
 All electrical values, DTCs, temperatures, pressures and engine responses are

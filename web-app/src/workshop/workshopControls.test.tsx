@@ -35,6 +35,8 @@ vi.mock('./WorkshopScene', async () => {
       focusCameraTrigger?: number;
       selectedPart?: string | null;
       cameraView?: string;
+      labelMode?: string;
+      labelSystem?: string;
     }) =>
       React.createElement('div', {
         'data-testid': 'mock-scene',
@@ -44,6 +46,8 @@ vi.mock('./WorkshopScene', async () => {
         'data-focus': String(props.focusCameraTrigger ?? 0),
         'data-selected': props.selectedPart ?? '',
         'data-view': props.cameraView ?? '',
+        'data-label-mode': props.labelMode ?? '',
+        'data-label-system': props.labelSystem ?? '',
       }),
   };
 });
@@ -204,6 +208,27 @@ describe('3D scene controls UI', () => {
     expect(document.activeElement).toBe(buttons[buttons.length - 1]);
     fireEvent.keyDown(buttons[buttons.length - 1], { key: 'Home' });
     expect(document.activeElement).toBe(buttons[0]);
+  });
+
+  it('filters floating component labels by mode and system', async () => {
+    renderPage();
+    await screen.findByTestId('mock-scene');
+    expect(screen.getByTestId('mock-scene').getAttribute('data-label-mode')).toBe('all');
+    expect(screen.getByTestId('mock-scene').getAttribute('data-label-system')).toBe('all');
+    fireEvent.click(screen.getByRole('button', { name: 'Labels: Selected' }));
+    expect(screen.getByTestId('mock-scene').getAttribute('data-label-mode')).toBe('selected');
+    fireEvent.change(screen.getByLabelText('Label system filter'), { target: { value: 'cooling' } });
+    expect(screen.getByTestId('mock-scene').getAttribute('data-label-system')).toBe('cooling');
+    fireEvent.click(screen.getByRole('button', { name: 'Labels: Off' }));
+    expect(screen.getByTestId('mock-scene').getAttribute('data-label-mode')).toBe('hidden');
+  });
+
+  it('shows the simulated charging gauge and an explicit training-data notice', async () => {
+    renderPage();
+    await screen.findByTestId('mock-scene');
+    fireEvent.click(screen.getByRole('button', { name: 'Diagnostics' }));
+    expect(screen.getByTestId('vitz-charging').textContent).toMatch(/V/);
+    expect(screen.getByTestId('simulated-notice').textContent).toContain('SIMULATED TRAINING DATA');
   });
 
   it('shows an honest 2D fallback when WebGL is unavailable', async () => {

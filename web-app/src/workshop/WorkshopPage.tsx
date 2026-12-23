@@ -38,7 +38,6 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { LabEngine } from '../pages/LabEngine';
 import { labService } from '../services/lab/labService';
-import { DzireSimulatorPanel } from './DzireSimulatorPanel';
 import {
   getScenario,
   type KeyState,
@@ -78,7 +77,6 @@ import {
 } from './workshopEngine';
 import { ANATOMY_GROUPS, pickAnatomyText } from './anatomy';
 import { getComponentInspection } from './componentInspectionData';
-import { GuidedWorkshopPanel } from './GuidedWorkshopPanel';
 import { TrainingPanel } from './TrainingPanel';
 import { useTrainingStore } from './trainingStore';
 import { getTrainingTask } from './trainingTasks';
@@ -109,6 +107,7 @@ import {
 } from './vitz/obdDiagnostics';
 import { computeElectricalSnapshot } from './vitz/electricalSystem';
 import type { SceneViewMode } from './WorkshopScene';
+import type { LabelMode } from './scene/componentLabels';
 import {
   createInspectionState,
   inspectPart,
@@ -121,8 +120,14 @@ import { toggleHiddenPart } from './sceneControls';
 import { toggleWorkshopFullscreen } from './fullscreen';
 
 const WorkshopScene = React.lazy(() => import('./WorkshopScene'));
+const GuidedWorkshopPanel = React.lazy(() =>
+  import('./GuidedWorkshopPanel').then((module) => ({ default: module.GuidedWorkshopPanel })),
+);
+const DzireSimulatorPanel = React.lazy(() =>
+  import('./DzireSimulatorPanel').then((module) => ({ default: module.DzireSimulatorPanel })),
+);
 
-const SIMULATED_NOTICE = 'SIMULATED DATA — NOT REAL OBD-II READINGS';
+const SIMULATED_NOTICE = 'SIMULATED TRAINING DATA — NOT LIVE VEHICLE READINGS';
 
 /** Engine parts that can be removed/installed in the 3D bay for inspection. */
 const SERVICEABLE_ENGINE_PARTS = new Set<WorkshopPartId>([
@@ -350,6 +355,8 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
     langCode === 'am' ? 'am' : 'en',
   );
   const [cameraView, setCameraView] = useState<CameraView>('engine');
+  const [labelMode, setLabelMode] = useState<LabelMode>('all');
+  const [labelSystem, setLabelSystem] = useState<WorkshopSystemId | 'all'>('all');
   const [openHood, setOpenHood] = useState(true);
   const [openDoors, setOpenDoors] = useState(false);
   const [openTrunk, setOpenTrunk] = useState(false);
@@ -1204,6 +1211,8 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
               hiddenParts={hiddenParts}
               resetCameraTrigger={resetCameraTrigger}
               focusCameraTrigger={focusCameraTrigger}
+              labelMode={labelMode}
+              labelSystem={labelSystem}
               onSelectPart={(part) => handleSelectPart(part, 'scene')}
             />
           </Suspense>
@@ -1418,6 +1427,44 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
                 )}
                 {isFullscreen ? 'Exit full' : 'Fullscreen'}
               </button>
+              <span className="mx-1 self-center text-[8px] font-bold uppercase tracking-wide text-slate-500">
+                Labels
+              </span>
+              {(
+                [
+                  ['all', 'All'],
+                  ['selected', 'Selected'],
+                  ['hidden', 'Off'],
+                ] as Array<[LabelMode, string]>
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-label={`Labels: ${label}`}
+                  aria-pressed={labelMode === value}
+                  onClick={() => setLabelMode(value)}
+                  className={`min-h-[34px] touch-manipulation rounded-lg border px-2 py-1.5 text-[10px] font-semibold ${
+                    labelMode === value
+                      ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-200'
+                      : 'border-white/10 bg-black/40 text-slate-300 hover:bg-black/60'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+              <select
+                aria-label="Label system filter"
+                value={labelSystem}
+                onChange={(event) => setLabelSystem(event.target.value as WorkshopSystemId | 'all')}
+                className="min-h-[34px] rounded-lg border border-white/10 bg-black/40 px-1.5 text-[10px] font-semibold text-slate-300 outline-none focus:border-cyan-400/60"
+              >
+                <option value="all">All systems</option>
+                {SYSTEMS.map((system) => (
+                  <option key={system.id} value={system.id}>
+                    {system.label}
+                  </option>
+                ))}
+              </select>
             </div>
             <div className="pointer-events-none text-right text-[8px] text-slate-400 sm:text-[9px]">
               <div>Drag orbit · right-drag / Shift-drag pan · scroll or pinch zoom · click a part</div>
@@ -2160,6 +2207,20 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
               </div>
             </div>
             <div className="rounded-lg border border-white/5 bg-white/[0.03] p-2">
+              <div className="text-[8px] uppercase tracking-wide text-slate-500">Charging</div>
+              <div
+                className={`font-mono text-sm font-bold ${
+                  keyState === 'running' && (sceneElectrical.alternatorV < 13.8 || sceneElectrical.alternatorV > 14.7)
+                    ? 'text-amber-300'
+                    : 'text-emerald-300'
+                }`}
+                data-testid="vitz-charging"
+              >
+                {sceneElectrical.alternatorV.toFixed(1)} <span className="text-[9px]">V</span>
+                <span className="ml-1 text-[8px] text-slate-500">{sceneElectrical.alternatorA.toFixed(0)} A</span>
+              </div>
+            </div>
+            <div className="rounded-lg border border-white/5 bg-white/[0.03] p-2">
               <div className="text-[8px] uppercase tracking-wide text-slate-500">Engine load</div>
               <div className="font-mono text-sm font-bold text-slate-200" data-testid="vitz-load">
                 {vitzTelemetry.engineLoadPct} <span className="text-[9px]">%</span>
@@ -2703,24 +2764,32 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
   const renderTaskPanel = (): React.ReactNode => {
     if (mode === 'guided') {
       return (
-        <GuidedWorkshopPanel
-          scenario={scenario}
-          keyState={keyState}
-          redProbe={redProbe}
-          blackProbe={blackProbe}
-          battery={battery}
-          selectedPart={selectedPart}
-          meter={meter}
-          language={langCode}
-          onSelectPart={(partId) => handleSelectPart(partId, 'list')}
-          onSetCameraView={setCameraView}
-          onSetupCheckpoint={(nextKey, red, black) => {
-            setKeyState(nextKey);
-            setRedProbe(red);
-            setBlackProbe(black);
-            setMeterMode('dc_voltage');
-          }}
-        />
+        <Suspense
+          fallback={
+            <div className="rounded-2xl border border-white/10 bg-[#0b1520] p-4 text-[10px] text-slate-400">
+              Loading guided training…
+            </div>
+          }
+        >
+          <GuidedWorkshopPanel
+            scenario={scenario}
+            keyState={keyState}
+            redProbe={redProbe}
+            blackProbe={blackProbe}
+            battery={battery}
+            selectedPart={selectedPart}
+            meter={meter}
+            language={langCode}
+            onSelectPart={(partId) => handleSelectPart(partId, 'list')}
+            onSetCameraView={setCameraView}
+            onSetupCheckpoint={(nextKey, red, black) => {
+              setKeyState(nextKey);
+              setRedProbe(red);
+              setBlackProbe(black);
+              setMeterMode('dc_voltage');
+            }}
+          />
+        </Suspense>
       );
     }
     if (mode === 'oil') return renderOilPanel();
@@ -2741,7 +2810,19 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
     if (mode === 'inspect') return renderInspectPanel();
     if (mode === 'diagnostics') return renderDiagnosticsPanel();
     if (mode === 'multimeter') return renderMultimeterPanel();
-    if (mode === 'dzire') return <DzireSimulatorPanel />;
+    if (mode === 'dzire') {
+      return (
+        <Suspense
+          fallback={
+            <div className="rounded-2xl border border-white/10 bg-[#0b1520] p-4 text-[10px] text-slate-400">
+              Loading Dzire simulator…
+            </div>
+          }
+        >
+          <DzireSimulatorPanel />
+        </Suspense>
+      );
+    }
     return renderExplorePanel();
   };
 
