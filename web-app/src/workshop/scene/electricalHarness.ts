@@ -473,6 +473,7 @@ export function buildElectricalHarness(deps: HarnessDeps): HarnessHandles {
     mesh.castShadow = false;
     mesh.name = `wire-${route.id}`;
     car.add(mesh);
+    registerMesh(route.id === 'groundReturn' ? 'engineGround' : 'mainHarness', mesh);
     flowMaterials.push({ material, route });
 
     // Physical loom clips every ~0.35 m along longer wires.

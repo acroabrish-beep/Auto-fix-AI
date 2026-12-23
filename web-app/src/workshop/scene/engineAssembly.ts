@@ -342,7 +342,7 @@ export function buildEngineAssembly(deps: EngineAssemblyDeps): EngineAssemblyHan
   const throttleBody = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.09, 16, 1, true), polished);
   throttleBody.rotation.z = Math.PI / 2;
   throttleBody.position.set(1.43, 0.83, -0.04);
-  registerMesh('engineBlock', throttleBody);
+  registerMesh('throttleBody', throttleBody);
   car.add(throttleBody);
   const throttleButterfly = new THREE.Group();
   throttleButterfly.position.set(1.43, 0.83, -0.04);

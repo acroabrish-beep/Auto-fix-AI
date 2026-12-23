@@ -3,10 +3,12 @@ import {
   CAMERA_VIEW_LABELS,
   CAMERA_VIEW_PRESETS,
   VITZ_TRAINING_MODEL,
+  WORKSHOP_PARTS,
   getWorkshopPart,
   partsForSystem,
   type CameraView,
 } from './workshopData';
+import { getComponentInspection } from './componentInspectionData';
 
 describe('3D engine emulator parts', () => {
   it('exposes pistons, crankshaft and valves as engine parts', () => {
@@ -61,5 +63,42 @@ describe('3D engine emulator parts', () => {
     expect(VITZ_TRAINING_MODEL.engine).toContain('1NR-FE');
     expect(VITZ_TRAINING_MODEL.licensedAsset).toBeNull();
     expect(VITZ_TRAINING_MODEL.accuracyNote).toMatch(/not OEM CAD/);
+  });
+
+  it('has unique part ids and complete bilingual inspection metadata for every component', () => {
+    const ids = WORKSHOP_PARTS.map((part) => part.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const part of WORKSHOP_PARTS) {
+      const info = getComponentInspection(part.id);
+      expect(info, part.id).not.toBeNull();
+      if (!info) continue;
+      expect(info.nameEn.length, part.id).toBeGreaterThan(2);
+      expect(info.nameAm.length, part.id).toBeGreaterThan(2);
+      expect(info.locationEn.length, part.id).toBeGreaterThan(5);
+      expect(info.locationAm.length, part.id).toBeGreaterThan(5);
+      expect(info.functionEn.length, part.id).toBeGreaterThan(5);
+      expect(info.functionAm.length, part.id).toBeGreaterThan(5);
+      expect(info.operatingPrincipleEn.length, part.id).toBeGreaterThan(5);
+      expect(info.operatingPrincipleAm.length, part.id).toBeGreaterThan(5);
+      expect(info.generalReferenceValues.length, part.id).toBeGreaterThan(5);
+      expect(info.generalReferenceValuesAm.length, part.id).toBeGreaterThan(5);
+      for (const list of [
+        info.electricalConnections,
+        info.electricalConnectionsAm,
+        info.commonSymptoms,
+        info.commonSymptomsAm,
+        info.possibleCauses,
+        info.possibleCausesAm,
+        info.diagnosticProcedure,
+        info.diagnosticProcedureAm,
+        info.repairProcedure,
+        info.repairProcedureAm,
+        info.safetyPrecautions,
+        info.safetyPrecautionsAm,
+      ]) {
+        expect(list.length, part.id).toBeGreaterThan(0);
+        expect(list.every((item) => item.trim().length > 0), part.id).toBe(true);
+      }
+    }
   });
 });

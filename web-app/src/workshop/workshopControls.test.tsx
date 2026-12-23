@@ -32,6 +32,7 @@ vi.mock('./WorkshopScene', async () => {
       exploded?: boolean;
       hiddenParts?: Set<string>;
       resetCameraTrigger?: number;
+      focusCameraTrigger?: number;
       selectedPart?: string | null;
       cameraView?: string;
     }) =>
@@ -40,6 +41,7 @@ vi.mock('./WorkshopScene', async () => {
         'data-exploded': String(Boolean(props.exploded)),
         'data-hidden': Array.from(props.hiddenParts ?? []).join(','),
         'data-reset': String(props.resetCameraTrigger ?? 0),
+        'data-focus': String(props.focusCameraTrigger ?? 0),
         'data-selected': props.selectedPart ?? '',
         'data-view': props.cameraView ?? '',
       }),
@@ -173,6 +175,35 @@ describe('3D scene controls UI', () => {
       fireEvent.click(cameraButton);
       expect(screen.getByTestId('mock-scene').getAttribute('data-view'), label).toBe(id);
     }
+  });
+
+  it('focuses the camera, isolates the selected part and restores visibility', async () => {
+    renderPage();
+    await screen.findByTestId('mock-scene');
+    expect(screen.getByTestId('mock-scene').getAttribute('data-focus')).toBe('0');
+    fireEvent.click(screen.getByRole('button', { name: /Focus camera/i }));
+    expect(screen.getByTestId('mock-scene').getAttribute('data-focus')).toBe('1');
+
+    fireEvent.click(screen.getByRole('button', { name: /^Isolate$/i }));
+    const hidden = (screen.getByTestId('mock-scene').getAttribute('data-hidden') ?? '').split(',').filter(Boolean);
+    expect(hidden).toContain('alternator');
+    expect(hidden).not.toContain('battery');
+    fireEvent.click(screen.getByRole('button', { name: /Reset visibility/i }));
+    expect(screen.getByTestId('mock-scene').getAttribute('data-hidden')).toBe('');
+  });
+
+  it('moves keyboard focus through the component list with arrow, Home and End keys', async () => {
+    renderPage();
+    await screen.findByTestId('mock-scene');
+    const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-part-nav]'));
+    expect(buttons.length).toBeGreaterThan(2);
+    buttons[0].focus();
+    fireEvent.keyDown(buttons[0], { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(buttons[1]);
+    fireEvent.keyDown(buttons[1], { key: 'End' });
+    expect(document.activeElement).toBe(buttons[buttons.length - 1]);
+    fireEvent.keyDown(buttons[buttons.length - 1], { key: 'Home' });
+    expect(document.activeElement).toBe(buttons[0]);
   });
 
   it('shows an honest 2D fallback when WebGL is unavailable', async () => {

@@ -31,14 +31,18 @@ side, top, engine bay, underbody, interior and brakes. The canvas supports:
 - right-drag or Shift-drag pan,
 - wheel/pinch zoom,
 - click raycasting for registered parts,
+- hover component outlining,
+- selected component outline plus emissive highlight,
+- isolate/reset visibility,
+- keyboard (Tab, Arrow Up/Down, Home/End) component navigation,
 - hood, door and hatch controls,
 - exploded/ghost/cutaway/wire scene modes,
-- reset camera.
+- reset camera and focus camera on the selected component.
 
 ## Training activities
 
 `trainingTasks.ts` defines eight bilingual activities on the shared task state
-machine:
+machine, plus a guided engine-bay identification tour:
 
 1. Engine oil & filter service
 2. 12V battery inspection & voltage test
@@ -48,6 +52,7 @@ machine:
 6. Cooling system inspection
 7. OBD-II fault-code interpretation
 8. Brake & tyre inspection
+9. Guided engine bay tour (14 identification steps with camera focus)
 
 Each step declares a compatible tool, target part, prerequisites, a safety flag,
 points/penalty, and English/Amharic instructions, hints, errors and success

@@ -38,6 +38,38 @@ export interface ComponentInspectionInfo {
 const NO_ELECTRICAL = ['No direct electrical connection in this simulated circuit.'];
 const NO_ELECTRICAL_AM = ['በዚህ ማስመሰያ ወረዳ ውስጥ ቀጥተኛ የኤሌክትሪክ ግንኙነት የለም።'];
 
+type InspectionSeed = Partial<ComponentInspectionInfo> &
+  Pick<
+    ComponentInspectionInfo,
+    'locationEn' | 'locationAm' | 'functionEn' | 'functionAm' | 'operatingPrincipleEn' | 'operatingPrincipleAm'
+  >;
+
+/** Fills honest educational defaults so every new component has complete bilingual metadata. */
+function info(id: WorkshopPartId, nameEn: string, nameAm: string, fields: InspectionSeed): ComponentInspectionInfo {
+  return {
+    id,
+    nameEn,
+    nameAm,
+    generalReferenceValues:
+      'General reference only; no live measurement or verified OEM value is claimed here. Use Toyota service data for this vehicle.',
+    generalReferenceValuesAm:
+      'አጠቃላይ ማጣቀሻ ብቻ፤ በዚህ ቦታ ቀጥተኛ መለኪያ ወይም የተረጋገጠ OEM እሴት አይነገርም። ለዚህ ተሽከርካሪ የቶዮታ የአገልግሎት መረጃ ይመልከቱ።',
+    electricalConnections: NO_ELECTRICAL,
+    electricalConnectionsAm: NO_ELECTRICAL_AM,
+    commonSymptoms: ['Visible damage, leak, abnormal noise or incorrect operation in this area.'],
+    commonSymptomsAm: ['በዚህ አካባቢ የሚታይ ጉዳት፣ ፍሳሽ፣ ያልተለመደ ድምፅ ወይም ትክክል ያልሆነ ሥራ።'],
+    possibleCauses: ['Wear, contamination, loose connection or physical damage.'],
+    possibleCausesAm: ['ልብስ፣ ብክለት፣ የላላ ግንኙነት ወይም አካላዊ ጉዳት።'],
+    diagnosticProcedure: ['Visual inspection and the workshop simulated checks only; consult Toyota service data for real diagnostics.'],
+    diagnosticProcedureAm: ['በማየት መመርመርና በአውደ ሥራው የተመሰሉ ምርመራዎች ብቻ፤ ለእውነተኛ ምርመራ የቶዮታ የአገልግሎት መረጃ ይመልከቱ።'],
+    repairProcedure: ['Refer to Toyota service procedures; this simulator does not provide OEM torques or capacities.'],
+    repairProcedureAm: ['የቶዮታ የአገልግሎት ሂደቶችን ይመልከቱ፤ ይህ ማስመሰያ የOEM ቶርክ ወይም አቅም አይሰጥም።'],
+    safetyPrecautions: ['Engine off and cool; use eye protection and disconnect the 12V battery negative before electrical work.'],
+    safetyPrecautionsAm: ['ሞተሩ ጠፍቶና ቀዝቅዞ ሁኔታ፤ የዓይን መከላከያ ይጠቀሙ፤ በኤሌክትሪክ ሥራ ከመጀመርዎ በፊት የ12V ባትሪ ኔጌቲቭን ይንቀሉ።'],
+    ...fields,
+  };
+}
+
 const partData: Record<WorkshopPartId, ComponentInspectionInfo> = {
   engineBlock: {
     id: 'engineBlock',
@@ -989,6 +1021,132 @@ const partData: Record<WorkshopPartId, ComponentInspectionInfo> = {
     safetyPrecautions: ['Lift at the reinforced jack point and support on rated axle stands before removing a wheel.', 'Never work under a vehicle supported only by a jack.', 'Use wheel chocks, eye protection and a calibrated torque wrench.'],
     safetyPrecautionsAm: ['ጎማ ከማውጣትዎ በፊት በተጠናከረው የማንሻ ነጥብ ያንሱ፤ በተመዘኑ የድጋፍ ማቆሚያዎችም ይደግፉ።', 'በጃክ ብቻ በተደገፈ ተሽከርካሪ ስር በፍጹም አይስሩ።', 'የጎማ መከላከያ፣ የዓይን መከላከያና የተስተካከለ ቶርክ ቁልፍ ይጠቀሙ።'],
   },
+  cylinderHead: info('cylinderHead', 'Cylinder Head', 'የሲሊንደር ራስ', {
+    locationEn: 'Top of the engine block, beneath the valve cover.',
+    locationAm: 'በሞተር ብሎኩ ላይ፣ ከቫልቭ ክዳን በታች።',
+    functionEn: 'Houses the combustion chambers, valves, camshafts and spark plug bores.',
+    functionAm: 'የቃጠሎ ክፍሎችን፣ ቫልቮችን፣ ካምሻፍቶችንና የስፓርክ ፕላግ ቀዳዳዎችን ይይዛል።',
+    operatingPrincipleEn: 'The head seals the cylinders and carries the valvetrain that controls intake and exhaust gas flow.',
+    operatingPrincipleAm: 'ራሱ ሲሊንደሮችን ይዘጋል፤ የአየርና የጭስ ፍሰትን የሚቆጣጠረውን የቫልቭ ስርዓት ይሸከማል።',
+  }),
+  intakeManifold: info('intakeManifold', 'Intake Manifold', 'የአየር መግቢያ ማነጣጠሪያ', {
+    locationEn: 'Engine side, between the throttle body and the cylinder head intake ports.',
+    locationAm: 'በሞተሩ ጎን፣ በስሮትል ቦዲና በሲሊንደር ራስ መግቢያ ቀዳዳዎች መካከል።',
+    functionEn: 'Distributes filtered air to each cylinder intake port.',
+    functionAm: 'የተጣራውን አየር ወደ እያንዳንዱ ሲሊንደር መግቢያ ያከፋፍላል።',
+    operatingPrincipleEn: 'Plenum volume and runner length shape airflow into the cylinders; the geometry here is an educational approximation.',
+    operatingPrincipleAm: 'የፕሌኑም መጠንና የመስመር ርዝመት ወደ ሲሊንደሮች የሚገባውን አየር ፍሰት ይቀርጻሉ፤ እዚህ ያለው ጂኦሜትሪ ትምህርታዊ ግምት ነው።',
+  }),
+  throttleBody: info('throttleBody', 'Throttle Body', 'የስሮትል አካል', {
+    locationEn: 'Between the air intake hose and the intake manifold.',
+    locationAm: 'በአየር መግቢያ ቱቦና በአየር ማነጣጠሪያው መካከል።',
+    functionEn: 'Controls airflow into the engine with an electronically actuated throttle plate.',
+    functionAm: 'በኤሌክትሮኒካዊ የሚንቀሳቀስ የስሮትል ሳህን አማካኝነት ወደ ሞተሩ የሚገባውን አየር ይቆጣጠራል።',
+    operatingPrincipleEn: 'The ECM commands the throttle actuator; the plate angle changes airflow and engine load. The animation is simulated.',
+    operatingPrincipleAm: 'ECM የስሮትል ማንቀሳቀሻውን ያዛል፤ የሳህኑ ማዕዘን የአየር ፍሰትንና የሞተር ጫናን ይቀይራል። እንቅስቃሴው የተመሰለ ነው።',
+  }),
+  exhaustHeatShield: info('exhaustHeatShield', 'Exhaust Manifold Heat Shield', 'የጭስ ማውጫ ሙቀት መከላከያ', {
+    locationEn: 'Over the exhaust manifold on the engine bay side.',
+    locationAm: 'በሞተር ክፍሉ ጎን በጭስ ማውጫው ላይ።',
+    functionEn: 'Protects nearby components and technicians from exhaust heat.',
+    functionAm: 'በአጠገብ ያሉ ክፍሎችንና ባለሙያዎችን ከጭስ ማውጫው ሙቀት ይከላከላል።',
+    operatingPrincipleEn: 'A reflective metal shield creates an air gap that reduces radiant heat transfer.',
+    operatingPrincipleAm: 'አንጸባራቂ የብረት ጋሻ የአየር ክፍተት ፈጥሮ በራዲያሽን የሚተላለፍ ሙቀትን ይቀንሳል።',
+    safetyPrecautions: ['Exhaust components can stay hot long after shutdown. Let the engine cool before touching.', 'Wear gloves and eye protection.'],
+    safetyPrecautionsAm: ['የጭስ ማውጫ ክፍሎች ሞተሩ ከጠፋ በኋላም ረጅም ጊዜ ሞቃት ሊሆኑ ይችላሉ። ከመንካትዎ በፊት እንዲቀዘቅዝ ይጠብቁ።', 'ጓንትና የዓይን መከላከያ ይጠቀሙ።'],
+  }),
+  batteryHoldDown: info('batteryHoldDown', 'Battery Hold-Down', 'የባትሪ መያዣ', {
+    locationEn: 'Across the top or base of the 12V battery.',
+    locationAm: 'በ12V ባትሪው አናት ወይም መሰረት ላይ።',
+    functionEn: 'Secures the battery against movement and vibration.',
+    functionAm: 'ባትሪው እንዳይንቀሳቀስና እንዳይንቀጠቀጥ ያስተካክላል።',
+    operatingPrincipleEn: 'A clamp and fastener hold the battery case to the tray so terminals and cables are not stressed.',
+    operatingPrincipleAm: 'መያዣና ማጠቢያ የባትሪውን አካል ከትሪው ጋር ይይዛሉ፤ ተርሚናሎችና ገመዶች እንዳይጫኑ ያደርጋል።',
+    safetyPrecautions: ['Remove the negative terminal first and refit it last.', 'Do not overtighten or use a hold-down that can contact both terminals.'],
+    safetyPrecautionsAm: ['በመጀመሪያ ኔጌቲቭ ተርሚናሉን ያቋርጡ፣ በመጨረሻም ይመልሱ።', 'ከመጠን በላይ አታጥብቁ፤ ሁለቱንም ተርሚናሎች የሚነካ መያዣ አይጠቀሙ።'],
+  }),
+  radiatorCap: info('radiatorCap', 'Radiator Cap', 'የራዲያተር ክዳን', {
+    locationEn: 'Top of the radiator or remote filler neck.',
+    locationAm: 'በራዲያተሩ አናት ወይም በርቀት መሙያ አንገት ላይ።',
+    functionEn: 'Seals the cooling system and maintains operating pressure.',
+    functionAm: 'የቀዝቃዛ ስርዓቱን ይዘጋል፤ የሥራ ግፊቱንም ይጠብቃል።',
+    operatingPrincipleEn: 'A spring-loaded seal raises the boiling point; it releases pressure above its rated value.',
+    operatingPrincipleAm: 'በምንጭ የተደገፈ ማህተም የመፍላት ነጥቡን ያሳድጋል፤ ከተመዘነው ወደላይ ግፊት ሲኖር ይለቃል።',
+    generalReferenceValues: 'General reference only. The cap pressure rating is vehicle-specific OEM data and is printed on the cap; do not substitute an arbitrary rating.',
+    generalReferenceValuesAm: 'አጠቃላይ ማጣቀሻ ብቻ። የክዳኑ የግፊት ደረጃ የተሽከርካሪው OEM መረጃ ነው፤ በክዳኑ ላይ ተጽፏል፤ የዘፈቀደ ደረጃ አትተካ።',
+    safetyPrecautions: ['Never open the radiator cap while the engine is hot or pressurised.', 'Let the engine cool completely, cover the cap with a cloth and open slowly.'],
+    safetyPrecautionsAm: ['ሞተሩ ሞቃት ወይም በግፊት ላይ ሳለ የራዲያተር ክዳኑን በፍጹም አትክፈቱ።', 'ሞተሩ ሙሉ በሙሉ እንዲቀዘቅዝ ይጠብቁ፤ ክዳኑን በጨርቅ ሸፍነው ቀስ በቀስ ይክፈቱ።'],
+  }),
+  coolingFan: info('coolingFan', 'Cooling Fan', 'የማቀዝቀዣ ማራገቢያ', {
+    locationEn: 'Between the radiator and the engine, inside the fan shroud.',
+    locationAm: 'በራዲያተሩና በሞተሩ መካከል፣ በማራገቢያ መከለያው ውስጥ።',
+    functionEn: 'Draws air through the radiator when the engine is hot or A/C is on.',
+    functionAm: 'ሞተሩ ሞቃት ሲሆን ወይም ኤሲ ሲሰራ አየርን በራዲያተሩ በኩል ይጎትታል።',
+    operatingPrincipleEn: 'An electric motor drives the blades; the ECM or fan control module switches power based on coolant temperature and A/C state.',
+    operatingPrincipleAm: 'ኤሌክትሪክ ሞተር ምላጮቹን ያሽከረክራል፤ ECM ወይም የማራገቢያ መቆጣጠሪያ በቀዝቃዛ ፈሳሽ ሙቀትና በኤሲ ሁኔታ መሰረት ኃይሉን ያቀያይራል።',
+    electricalConnections: ['Fan motor power through a relay/fuse, controlled by the ECM or fan module, with a ground return.'],
+    electricalConnectionsAm: ['የማራገቢያ ሞተር ኃይል በሪሌይ/ፊውዝ በኩል፣ በECM ወይም በማራገቢያ ሞጁል ይቆጣጠራል፤ የመሬት መመለሻም አለው።'],
+    safetyPrecautions: ['The fan can start unexpectedly with the engine off. Disconnect the battery and keep hands clear before working near it.'],
+    safetyPrecautionsAm: ['ሞተሩ ጠፍቶ ሳለም ማራገቢያው በድንገት ሊነሳ ይችላል። በአጠገቡ ከመሥራትዎ በፊት ባትሪውን ይንቀሉ፤ እጆችዎንም ያርቁ።'],
+  }),
+  upperRadiatorHose: info('upperRadiatorHose', 'Upper Radiator Hose', 'የላይኛው ራዲያተር ቱቦ', {
+    locationEn: 'From the engine thermostat area to the top of the radiator.',
+    locationAm: 'ከሞተሩ ተርሞስታት አካባቢ ወደ ራዲያተሩ አናት።',
+    functionEn: 'Carries hot coolant from the engine to the radiator.',
+    functionAm: 'ሞቃታማውን የቀዝቃዛ ፈሳሽ ከሞተሩ ወደ ራዲያተሩ ያሸጋግራል።',
+    operatingPrincipleEn: 'Engine coolant pump pressure drives flow; the hose must withstand heat and pressure without collapsing.',
+    operatingPrincipleAm: 'የሞተር የቀዝቃዛ ፈሳሽ ፓምፕ ግፊት ፍሰቱን ያስኬዳል፤ ቱቦው ሳይጨፈል ሙቀትንና ግፊትን መቋቋም አለበት።',
+  }),
+  lowerRadiatorHose: info('lowerRadiatorHose', 'Lower Radiator Hose', 'የታችኛው ራዲያተር ቱቦ', {
+    locationEn: 'From the bottom of the radiator back to the engine.',
+    locationAm: 'ከራዲያተሩ ታችኛው ክፍል ወደ ሞተሩ በመመለስ።',
+    functionEn: 'Returns cooled coolant from the radiator to the engine.',
+    functionAm: 'የቀዘቀዘውን የቀዝቃዛ ፈሳሽ ከራዲያተሩ ወደ ሞተሩ ይመልሳል።',
+    operatingPrincipleEn: 'Often reinforced or spring-lined to resist collapse under pump suction when hot.',
+    operatingPrincipleAm: 'በሞቃት ሁኔታ በፓምፕ መሳብ እንዳይጨፈል ብዙውን ጊዜ የተጠናከረ ወይም በምንጭ የተደገፈ ይሆናል።',
+  }),
+  thermostatHousing: info('thermostatHousing', 'Thermostat Housing', 'የተርሞስታት መያዣ', {
+    locationEn: 'Engine side where the upper radiator hose connects.',
+    locationAm: 'የላይኛው ራዲያተር ቱቦ በሚገናኝበት የሞተር ጎን።',
+    functionEn: 'Houses the thermostat that regulates coolant flow during warm-up.',
+    functionAm: 'በማሞቅ ጊዜ የቀዝቃዛ ፈሳሽ ፍሰትን የሚቆጣጠረውን ተርሞስታት ይይዛል።',
+    operatingPrincipleEn: 'A wax pellet expands with temperature to open the coolant path; a stuck thermostat can cause overheating or slow warm-up.',
+    operatingPrincipleAm: 'የሰም ክፍል በሙቀት ሲስፋፋ የቀዝቃዛ ፈሳሽ መንገዱን ይከፍታል፤ የተዘጋ ተርሞስታት ማሞቅ ወይም ዘገምተኛ መሞቅን ያመጣል።',
+    generalReferenceValues: 'General reference only. Opening temperature is vehicle-specific OEM data and is not invented here.',
+    generalReferenceValuesAm: 'አጠቃላይ ማጣቀሻ ብቻ። የመክፈቻ ሙቀት የተሽከርካሪው OEM መረጃ ነው፤ እዚህ አይፈጠርም።',
+  }),
+  oilFillerNeck: info('oilFillerNeck', 'Oil Filler Neck', 'የዘይት መሙያ አንገት', {
+    locationEn: 'On the valve cover or engine top, beneath the oil filler cap.',
+    locationAm: 'በቫልቭ ክዳን ወይም በሞተር አናት፣ ከዘይት መሙያ ክዳን በታች።',
+    functionEn: 'Provides the opening for adding engine oil; the cap seals it.',
+    functionAm: 'የሞተር ዘይት ለመጨመር መክፈቻ ይሰጣል፤ ክዳኑ ይዘጋዋል።',
+    operatingPrincipleEn: 'The neck directs oil into the valve cover and engine sump; the cap uses a gasket to keep oil and vapour in.',
+    operatingPrincipleAm: 'አንገቱ ዘይቱን ወደ ቫልቭ ክዳንና ወደ ማጠራቀሚያው ይመራል፤ ክዳኑ ዘይትና ትነት እንዳይወጣ ማህተም ይጠቀማል።',
+    safetyPrecautions: ['Clean around the filler neck before opening so dirt cannot enter the engine.', 'Do not overfill; use the OEM capacity and the dipstick.'],
+    safetyPrecautionsAm: ['ቀድጄ አካባቢውን ያጽዱ፤ ብክለት ወደ ሞተሩ እንዳይገባ።', 'ከመጠን በላይ አትሙሉ፤ የOEM አቅምና ዳይፕስቲኩን ይጠቀሙ።'],
+  }),
+  mainHarness: info('mainHarness', 'Main Wiring Harness', 'ዋናው የሽቦ ጥቅል', {
+    locationEn: 'Routes along the engine bay, from the battery and fuse box to the engine sensors and actuators.',
+    locationAm: 'በሞተር ክፍሉ ውስጥ ከባትሪና ከፊውዝ ሳጥን ወደ ሞተር ሴንሰሮችና አንቀሳቃሾች የሚያልፍ።',
+    functionEn: 'Routes power, ground and signal circuits between the engine, battery and control modules.',
+    functionAm: 'በሞተሩ፣ በባትሪውና በመቆጣጠሪያ ሞጁሎች መካከል ኃይልን፣ መሬትንና ምልክት ወረዳዎችን ያስተላልፋል።',
+    operatingPrincipleEn: 'Conductors are bundled and protected by loom, with connectors distributing circuits. This simulator is visual only beyond the six modelled test points.',
+    operatingPrincipleAm: 'መተላለፊያዎቹ ተሰብስበው በሽቦ መከለያ ይጠበቃሉ፤ ማገናኛዎችም ወረዳዎችን ያከፋፍላሉ። ይህ ማስመሰያ ከስድስቱ የተመሰሉ የመለኪያ ነጥቦች ውጭ በማየት ብቻ ነው።',
+    electricalConnections: ['Battery positive and negative feeds, ignition power, sensor references, actuator outputs and multiple chassis/engine grounds.'],
+    electricalConnectionsAm: ['የባትሪ አዎንታዊና አሉታዊ መመገቢያዎች፣ የኢግኒሽን ኃይል፣ የሴንሰር ማጣቀሻዎች፣ የአንቀሳቃሽ ውጤቶችና በርካታ የሻሲ/ሞተር መሬቶች።'],
+  }),
+  engineGround: info('engineGround', 'Engine Ground Strap', 'የሞተር መሬት ገመድ', {
+    locationEn: 'Between the engine/transmission and the chassis or battery negative.',
+    locationAm: 'በሞተር/ማርሽ ሳጥንና በሻሲ ወይም በባትሪ ኔጌቲቭ መካከል።',
+    functionEn: 'Provides the return path from the engine to the battery negative.',
+    functionAm: 'ከሞተሩ ወደ ባትሪ ኔጌቲቭ የመመለሻ መንገድ ይሰጣል።',
+    operatingPrincipleEn: 'The strap must carry starter current with minimal voltage drop; a loose or corroded strap causes slow cranking and dim lights.',
+    operatingPrincipleAm: 'ገመዱ የስታርተር ጅረትን በአነስተኛ የቮልቴጅ መቀነስ ማስተላለፍ አለበት፤ ላላ ወይም የዘገ ገመድ ዝግ ማሽከርከርና ደካማ መብራት ያመጣል።',
+    electricalConnections: ['Engine/chassis ground to battery negative; measured in the workshop voltage-drop checkpoint.'],
+    electricalConnectionsAm: ['ከሞተር/ሻሲ መሬት ወደ ባትሪ ኔጌቲቭ፤ በአውደ ሥራው የቮልቴጅ መቀነስ ማረጋገጫ ይለካል።'],
+    generalReferenceValues: 'General reference only. The simulated circuit engine uses a documented 0.3 V ground-path limit for training; verify OEM limits for real work.',
+    generalReferenceValuesAm: 'አጠቃላይ ማጣቀሻ ብቻ። የተመሰለው ወረዳ ሞዴል ለስልጠና 0.3V የመሬት መንገድ ገደብ ይጠቀማል፤ ለእውነተኛ ሥራ የOEM ገደቦችን ያረጋግጡ።',
+  }),
 };
 
 const extraComponentData: Record<string, ComponentInspectionInfo> = {

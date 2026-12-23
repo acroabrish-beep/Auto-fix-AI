@@ -25,6 +25,7 @@ import { WorkshopAudio } from './scene/audio';
 import { buildElectricalHarness, type HarnessHandles } from './scene/electricalHarness';
 import { buildEngineAssembly, type EngineAssemblyHandles } from './scene/engineAssembly';
 import { buildVitzExteriorDetails } from './scene/vitzDetails';
+import { boundingBoxForObjects, cameraFocusGoal, isObjectVisibleInHierarchy } from './scene/partFocus';
 
 export type SceneViewMode = 'normal' | 'ghost' | 'cutaway' | 'wire';
 
@@ -66,6 +67,8 @@ export interface WorkshopSceneProps {
   hiddenParts?: Set<WorkshopPartId>;
   /** Increment to reset the camera to the active view preset. */
   resetCameraTrigger?: number;
+  /** Increment to focus the camera on the selected component. */
+  focusCameraTrigger?: number;
   onSelectPart: (part: WorkshopPartId) => void;
 }
 
@@ -124,6 +127,7 @@ interface SceneHandles {
   headlightGlow: THREE.PointLight;
   headlightsOn: boolean;
   hazardOn: boolean;
+  selectionBox: THREE.Box3Helper;
 }
 
 /** Positions of the six electrical test points, used for probe markers. */
@@ -177,6 +181,7 @@ export default function WorkshopScene({
   exploded = false,
   hiddenParts,
   resetCameraTrigger = 0,
+  focusCameraTrigger = 0,
   onSelectPart,
 }: WorkshopSceneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -920,6 +925,18 @@ export default function WorkshopScene({
       car.add(rib);
     }
 
+    const cylinderHead = roundedBox(
+      0.44,
+      0.085,
+      0.48,
+      0.025,
+      castAluminum,
+      'cylinderHead',
+      5,
+    );
+    cylinderHead.position.set(1.22, 0.86, 0.02);
+    car.add(cylinderHead);
+
     const valveCover = roundedBox(
       0.42,
       0.12,
@@ -947,6 +964,34 @@ export default function WorkshopScene({
       car.add(coilTop);
     }
 
+    const intakePlenum = roundedBox(0.16, 0.11, 0.44, 0.03, castAluminum, 'intakeManifold', 4);
+    intakePlenum.position.set(1.2, 0.82, -0.32);
+    car.add(intakePlenum);
+    for (const z of [-0.18, -0.06, 0.06, 0.18]) {
+      const runner = cylinder(0.024, 0.024, 0.18, castAluminum, 'intakeManifold', 10);
+      runner.rotation.z = Math.PI / 2;
+      runner.position.set(1.3, 0.82, z);
+      car.add(runner);
+    }
+
+    const heatShield = roundedBox(0.36, 0.18, 0.025, 0.012, makeMaterial(0xcbd5e1, 0.8, 0.28), 'exhaustHeatShield', 4);
+    heatShield.position.set(1.22, 0.7, 0.3);
+    car.add(heatShield);
+    for (const z of [-0.1, 0, 0.1]) {
+      const shieldBolt = cylinder(0.009, 0.009, 0.012, darkMetalMaterial, 'exhaustHeatShield', 6);
+      shieldBolt.rotation.x = Math.PI / 2;
+      shieldBolt.position.set(1.22 + z, 0.74, 0.315);
+      car.add(shieldBolt);
+    }
+
+    const thermostatHousing = cylinder(0.05, 0.045, 0.075, castAluminum, 'thermostatHousing', 14);
+    thermostatHousing.rotation.z = Math.PI / 2;
+    thermostatHousing.position.set(1.4, 0.85, 0.11);
+    car.add(thermostatHousing);
+    const ectSensor = cylinder(0.018, 0.018, 0.045, makeMaterial(0xb45309, 0.6, 0.35), 'thermostatHousing', 8);
+    ectSensor.position.set(1.4, 0.9, 0.11);
+    car.add(ectSensor);
+
     const fillerCap = cylinder(
       0.057,
       0.062,
@@ -957,7 +1002,7 @@ export default function WorkshopScene({
     );
     fillerCap.position.set(1.35, 1.0, 0.16);
     car.add(fillerCap);
-    const fillerNeck = cylinder(0.04, 0.04, 0.035, trimMaterial);
+    const fillerNeck = cylinder(0.04, 0.04, 0.035, trimMaterial, 'oilFillerNeck');
     fillerNeck.position.set(1.35, 0.975, 0.16);
     car.add(fillerNeck);
 
@@ -1096,6 +1141,14 @@ export default function WorkshopScene({
     const batteryLid = roundedBox(0.32, 0.025, 0.22, 0.012, makeMaterial(0x1e3a5f, 0.3, 0.55));
     batteryLid.position.set(0.78, 0.895, 0.56);
     car.add(batteryLid);
+    const holdDownBar = roundedBox(0.37, 0.025, 0.05, 0.008, darkMetalMaterial, 'batteryHoldDown');
+    holdDownBar.position.set(0.78, 0.92, 0.56);
+    car.add(holdDownBar);
+    for (const z of [0.45, 0.67]) {
+      const holdRod = cylinder(0.008, 0.008, 0.13, silverMaterial, 'batteryHoldDown', 8);
+      holdRod.position.set(0.78, 0.86, z);
+      car.add(holdRod);
+    }
     const batteryPositive = cylinder(
       0.031,
       0.031,
@@ -1278,20 +1331,20 @@ export default function WorkshopScene({
       fin.position.set(1.77, 0.67, -0.5 + i * 0.125);
       car.add(fin);
     }
-    const radiatorCap = cylinder(0.035, 0.035, 0.035, makeMaterial(0x9ca3af, 0.6, 0.4), 'radiator', 12);
+    const radiatorCap = cylinder(0.035, 0.035, 0.035, makeMaterial(0x9ca3af, 0.6, 0.4), 'radiatorCap', 12);
     radiatorCap.position.set(1.83, 0.95, 0.44);
     car.add(radiatorCap);
 
     const fan = new THREE.Group();
     fan.position.set(1.745, 0.67, 0);
     car.add(fan);
-    const fanHub = cylinder(0.045, 0.045, 0.035, darkMetalMaterial);
+    const fanHub = cylinder(0.045, 0.045, 0.035, darkMetalMaterial, 'coolingFan');
     fanHub.rotation.z = Math.PI / 2;
     fan.add(fanHub);
     for (let i = 0; i < 7; i += 1) {
       const bladeGroup = new THREE.Group();
       bladeGroup.rotation.x = (i / 7) * Math.PI * 2;
-      const blade = box(0.02, 0.23, 0.085, darkMetalMaterial);
+      const blade = box(0.02, 0.23, 0.085, darkMetalMaterial, 'coolingFan');
       blade.position.y = 0.13;
       blade.rotation.y = 0.24;
       bladeGroup.add(blade);
@@ -1308,7 +1361,7 @@ export default function WorkshopScene({
         ],
         0.036,
         makeMaterial(0x111827, 0.1, 0.8),
-        'radiator',
+        'upperRadiatorHose',
       ),
     );
     car.add(
@@ -1321,7 +1374,7 @@ export default function WorkshopScene({
         ],
         0.034,
         makeMaterial(0x111827, 0.1, 0.8),
-        'radiator',
+        'lowerRadiatorHose',
       ),
     );
     const coolantReservoir = roundedBox(
@@ -1443,6 +1496,14 @@ export default function WorkshopScene({
       hub.rotation.x = Math.PI / 2;
       hub.position.z = side * 0.085;
       wheel.add(hub);
+      for (let i = 0; i < 5; i += 1) {
+        const angle = (i / 5) * Math.PI * 2;
+        const nut = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.026, 6), silverMaterial);
+        nut.rotation.x = Math.PI / 2;
+        nut.position.set(Math.cos(angle) * 0.1, Math.sin(angle) * 0.1, side * 0.1);
+        wheel.add(nut);
+        if (axleX > 0) addPart('frontWheel', nut);
+      }
 
       const brakeDisc = new THREE.Mesh(
         new THREE.CylinderGeometry(0.195, 0.195, 0.025, 28),
@@ -1752,6 +1813,15 @@ export default function WorkshopScene({
       camera.lookAt(target);
     };
 
+    const selectionBox = new THREE.Box3Helper(new THREE.Box3(), 0x22d3ee);
+    const selectionMaterial = selectionBox.material as THREE.LineBasicMaterial;
+    selectionMaterial.depthTest = false;
+    selectionMaterial.transparent = true;
+    selectionMaterial.opacity = 0.9;
+    selectionBox.renderOrder = 3;
+    selectionBox.visible = false;
+    scene.add(selectionBox);
+
     const handles: SceneHandles = {
       renderer,
       scene,
@@ -1807,24 +1877,67 @@ export default function WorkshopScene({
       headlightGlow,
       headlightsOn: false,
       hazardOn: false,
+      selectionBox,
     };
     sceneRef.current = handles;
 
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
-    const pickPart = (event: PointerEvent): void => {
+    const hoverBox = new THREE.Box3Helper(new THREE.Box3(), 0x67e8f9);
+    const hoverMaterial = hoverBox.material as THREE.LineBasicMaterial;
+    hoverMaterial.depthTest = false;
+    hoverMaterial.transparent = true;
+    hoverMaterial.opacity = 0.85;
+    hoverBox.renderOrder = 4;
+    hoverBox.visible = false;
+    scene.add(hoverBox);
+
+    const partAtPointer = (event: PointerEvent): WorkshopPartId | null => {
       const rect = canvas.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return;
+      if (rect.width === 0 || rect.height === 0) return null;
       pointerNdc.set(
         ((event.clientX - rect.left) / rect.width) * 2 - 1,
         -((event.clientY - rect.top) / rect.height) * 2 + 1,
       );
       raycaster.setFromCamera(pointerNdc, camera);
       const hits = raycaster.intersectObjects(Array.from(partMeshes.values()).flat(), false);
-      const hit = hits.find((candidate) => candidate.object.visible);
-      if (!hit) return;
-      const partId = hit.object.userData.partId as WorkshopPartId | undefined;
+      for (const hit of hits) {
+        if (!isObjectVisibleInHierarchy(hit.object)) continue;
+        const partId = hit.object.userData.partId as WorkshopPartId | undefined;
+        if (partId) return partId;
+      }
+      return null;
+    };
+
+    const pickPart = (event: PointerEvent): void => {
+      const partId = partAtPointer(event);
       if (partId) selectRef.current(partId);
+    };
+
+    let hoveredPartId: WorkshopPartId | null = null;
+    const clearHover = (): void => {
+      hoveredPartId = null;
+      hoverBox.visible = false;
+      canvas.style.cursor = 'grab';
+    };
+    const updateHover = (event: PointerEvent): void => {
+      const partId = partAtPointer(event);
+      if (partId === hoveredPartId) return;
+      hoveredPartId = partId;
+      if (!partId) {
+        hoverBox.visible = false;
+        canvas.style.cursor = 'grab';
+        return;
+      }
+      const box = boundingBoxForObjects(partMeshes.get(partId) ?? []);
+      if (box.isEmpty()) {
+        hoverBox.visible = false;
+        canvas.style.cursor = 'grab';
+        return;
+      }
+      hoverBox.box.copy(box);
+      hoverBox.visible = true;
+      canvas.style.cursor = 'pointer';
     };
 
     const activePointers = new Map<number, { x: number; y: number }>();
@@ -1842,6 +1955,7 @@ export default function WorkshopScene({
     };
 
     const onPointerDown = (event: PointerEvent): void => {
+      clearHover();
       activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       try {
         canvas.setPointerCapture(event.pointerId);
@@ -1863,7 +1977,10 @@ export default function WorkshopScene({
 
     const onPointerMove = (event: PointerEvent): void => {
       const pointer = activePointers.get(event.pointerId);
-      if (!pointer) return;
+      if (!pointer) {
+        updateHover(event);
+        return;
+      }
       pointer.x = event.clientX;
       pointer.y = event.clientY;
 
@@ -1929,6 +2046,7 @@ export default function WorkshopScene({
 
     const onPointerUp = (event: PointerEvent): void => finishPointer(event, true);
     const onPointerCancel = (event: PointerEvent): void => finishPointer(event, false);
+    const onPointerLeave = (): void => clearHover();
     const onWheel = (event: WheelEvent): void => {
       event.preventDefault();
       const factor = Math.exp(event.deltaY * 0.0012);
@@ -1941,8 +2059,10 @@ export default function WorkshopScene({
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', onPointerUp);
     canvas.addEventListener('pointercancel', onPointerCancel);
+    canvas.addEventListener('pointerleave', onPointerLeave);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('contextmenu', onContextMenu);
+    canvas.style.cursor = 'grab';
 
     let resizeObserver: ResizeObserver | null = null;
     const handleResize = (): void => {
@@ -2154,6 +2274,7 @@ export default function WorkshopScene({
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerCancel);
+      canvas.removeEventListener('pointerleave', onPointerLeave);
       canvas.removeEventListener('wheel', onWheel);
       canvas.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('resize', handleResize);
@@ -2181,6 +2302,24 @@ export default function WorkshopScene({
     handles.spherical.setFromVector3(handles.camera.position.clone().sub(handles.target));
     handles.camera.lookAt(handles.target);
   }, [cameraView, resetCameraTrigger]);
+
+  // Focus only when the trigger changes; selectedPart is intentionally read
+  // from the render that requested the focus, not added as a dependency.
+  useEffect(() => {
+    if (focusCameraTrigger <= 0) return;
+    const handles = sceneRef.current;
+    if (!handles || !selectedPart) return;
+    const goal = cameraFocusGoal(
+      handles.partMeshes.get(selectedPart) ?? [],
+      handles.camera.position,
+      handles.target,
+    );
+    if (!goal) return;
+    handles.target.set(goal.target[0], goal.target[1], goal.target[2]);
+    handles.camera.position.set(goal.position[0], goal.position[1], goal.position[2]);
+    handles.spherical.setFromVector3(handles.camera.position.clone().sub(handles.target));
+    handles.camera.lookAt(handles.target);
+  }, [focusCameraTrigger]);
 
   useEffect(() => {
     const handles = sceneRef.current;
@@ -2305,6 +2444,15 @@ export default function WorkshopScene({
     if (selectedPart) {
       const selected = handles.partMeshes.get(selectedPart) ?? [];
       for (const mesh of selected) setMeshEmissive(mesh, 0x22d3ee, 0.62);
+    }
+    const selectionBoxTarget = selectedPart
+      ? boundingBoxForObjects(handles.partMeshes.get(selectedPart) ?? [])
+      : null;
+    if (selectionBoxTarget && !selectionBoxTarget.isEmpty()) {
+      handles.selectionBox.box.copy(selectionBoxTarget);
+      handles.selectionBox.visible = true;
+    } else {
+      handles.selectionBox.visible = false;
     }
   }, [selectedPart, taskTargetPart]);
 

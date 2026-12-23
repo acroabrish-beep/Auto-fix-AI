@@ -124,6 +124,8 @@ export interface WorkshopTrainingTask extends TaskDef {
   objectivesAm: string[];
 }
 
+export const ENGINE_BAY_TOUR_TASK_ID = 'engine_bay_tour';
+
 export const WORKSHOP_TRAINING_TASKS: readonly WorkshopTrainingTask[] = [
   {
     id: 'training_oil_service',
@@ -320,7 +322,39 @@ export const WORKSHOP_TRAINING_TASKS: readonly WorkshopTrainingTask[] = [
       step({ id: 'brk-6-tread', titleEn: 'Inspect tyre tread and sidewall', titleAm: 'የጎማ ጥልቀትና ጎን ግድግዳ ይመርምሩ', tool: 'hand', part: 'frontWheel' }),
     ],
   },
-] ;
+  {
+    id: ENGINE_BAY_TOUR_TASK_ID,
+    title: { en: 'Guided Engine Bay Tour', am: 'የሞተር ክፍል የሚመራ ጉብኝት' },
+    unit: 'Engine bay orientation',
+    timeMinutes: 15,
+    cameraView: 'engine',
+    summaryEn: 'Identify the main service points in order, with camera focus and bilingual explanations. Identification only.',
+    summaryAm: 'ዋናዎቹን የአገልግሎት ነጥቦች በቅደም ተከተል ይለዩ፤ ካሜራ ያተኩራል፣ በእንግሊዝኛና በአማርኛ ያብራራል። መለየት ብቻ ነው።',
+    requiredTools: ['hand'],
+    objectivesEn: ['Locate each major engine-bay component.', 'Read its function and safety note.', 'Complete all identification steps in order.'],
+    objectivesAm: ['እያንዳንዱን ዋና የሞተር ክፍል አካል መፈለግ።', 'ተግባሩንና የደህንነት ማስታወሻውን ማንበብ።', 'ሁሉንም የመለያ ደረጃዎች በቅደም ተከተል ማጠናቀቅ።'],
+    safety: {
+      en: 'Engine OFF and cool. This is an identification tour only: do not remove covers, open the cooling system, or touch electrical terminals.',
+      am: 'ሞተሩ OFF እና ቀዝቅዞ መሆን አለበት። ይህ የመለያ ጉብኝት ብቻ ነው፦ ክዳኖችን አያስወግዱ፣ የቀዝቃዛ ስርዓቱን አትክፈቱ፣ የኤሌክትሪክ ተርሚናሎችንም አይንኩ።',
+    },
+    steps: [
+      step({ id: 'tour-battery', titleEn: 'Identify the 12V battery', titleAm: 'የ12V ባትሪውን ይለዩ', tool: 'hand', part: 'battery', points: 5, penalty: 2, instructionEn: 'Locate the battery box in the engine bay. It stores energy for starting and stabilises system voltage.', instructionAm: 'በሞተር ክፍሉ ውስጥ ያለውን የባትሪ ሳጥን ይፈልጉ። ለማስነሳት ኃይል ያከማቻል፤ የስርዓት ቮልቴጅንም ያረጋጋል።' }),
+      step({ id: 'tour-battery-positive', titleEn: 'Identify the positive terminal', titleAm: 'አዎንታዊውን ተርሚናል ይለዩ', tool: 'hand', part: 'batteryPositive', points: 5, penalty: 2, instructionEn: 'Find the positive terminal, usually with a red cover or marking. Disconnect the negative first in real service.', instructionAm: 'ብዙውን ጊዜ ቀይ ክዳን ወይም ምልክት ያለውን አዎንታዊ ተርሚናል ያግኙ። በእውነተኛ አገልግሎት መጀመሪያ ኔጌቲቭን ይንቀሉ።' }),
+      step({ id: 'tour-battery-negative', titleEn: 'Identify the negative terminal', titleAm: 'አሉታዊውን ተርሚናል ይለዩ', tool: 'hand', part: 'batteryNegative', points: 5, penalty: 2, instructionEn: 'Find the negative terminal, usually black and marked NEG or −. It is the first terminal to disconnect.', instructionAm: 'ብዙውን ጊዜ ጥቁር ሆኖ NEG ወይም − የተጻፈበትን አሉታዊ ተርሚናል ያግኙ። በመጀመሪያ የሚነቀለው ተርሚናል ነው።' }),
+      step({ id: 'tour-alternator', titleEn: 'Identify the alternator', titleAm: 'አልተርኔተሩን ይለዩ', tool: 'hand', part: 'alternator', points: 5, penalty: 2, instructionEn: 'Find the belt-driven alternator. It generates charging current when the engine runs.', instructionAm: 'በቀበቶ የሚሽከረከረውን አልተርኔተር ያግኙ። ሞተሩ ሲሰራ የቻርጅ ጅረት ያመነጫል።' }),
+      step({ id: 'tour-starter', titleEn: 'Identify the starter motor', titleAm: 'ስታርተሩን ይለዩ', tool: 'hand', part: 'starter', points: 5, penalty: 2, instructionEn: 'Locate the starter motor near the transmission bell housing. It cranks the engine.', instructionAm: 'በማርሽ ሳጥን ደወል አጠገብ ያለውን ስታርተር ይፈልጉ። ሞተሩን ያሽከረክራል።' }),
+      step({ id: 'tour-fuse-box', titleEn: 'Identify the fuse and relay box', titleAm: 'የፊውዝና ሪሌይ ሳጥኑን ይለዩ', tool: 'hand', part: 'fuseBox', points: 5, penalty: 2, instructionEn: 'Find the fuse/relay box. It protects circuits and switches high-current loads.', instructionAm: 'የፊውዝ/ሪሌይ ሳጥኑን ያግኙ። ወረዳዎችን ይከላከላል፤ ከፍተኛ ጅረት የሚጠቀሙ ጫናዎችንም ያቀያይራል።' }),
+      step({ id: 'tour-air-filter', titleEn: 'Identify the air filter housing', titleAm: 'የአየር ማጣሪያ ሳጥኑን ይለዩ', tool: 'hand', part: 'airFilterBox', points: 5, penalty: 2, instructionEn: 'Find the air filter box. It cleans intake air before the engine.', instructionAm: 'የአየር ማጣሪያ ሳጥኑን ያግኙ። አየር ወደ ሞተሩ ከመግባቱ በፊት ያጣራል።' }),
+      step({ id: 'tour-throttle', titleEn: 'Identify the throttle body', titleAm: 'የስሮትል አካሉን ይለዩ', tool: 'hand', part: 'throttleBody', points: 5, penalty: 2, instructionEn: 'Find the throttle body between the intake hose and manifold. It controls airflow.', instructionAm: 'በአየር መግቢያ ቱቦና በማነጣጠሪያው መካከል ያለውን የስሮትል አካል ያግኙ። የአየር ፍሰትን ይቆጣጠራል።' }),
+      step({ id: 'tour-radiator', titleEn: 'Identify the radiator', titleAm: 'ራዲያተሩን ይለዩ', tool: 'hand', part: 'radiator', points: 5, penalty: 2, instructionEn: 'Find the radiator at the front of the engine bay. It releases coolant heat. Never open the cap when hot.', instructionAm: 'በሞተር ክፍሉ ፊት ያለውን ራዲያተር ያግኙ። የቀዝቃዛ ፈሳሽ ሙቀትን ያስወጣል። ሞቃት ሳለ ክዳኑን በፍጹም አትክፈቱ።' }),
+      step({ id: 'tour-coolant-reservoir', titleEn: 'Identify the coolant reservoir', titleAm: 'የቀዝቃዛ ፈሳሽ መያዣውን ይለዩ', tool: 'hand', part: 'coolantReservoir', points: 5, penalty: 2, instructionEn: 'Find the translucent coolant reservoir. Check its level only when the engine is cold.', instructionAm: 'ግልጽ የሆነውን የቀዝቃዛ ፈሳሽ መያዣ ያግኙ። ደረጃውን የሚመረምሩት ሞተሩ ቀዝቅዞ ሲሆን ብቻ ነው።' }),
+      step({ id: 'tour-oil-filler', titleEn: 'Identify the oil filler cap', titleAm: 'የዘይት መሙያ ክዳኑን ይለዩ', tool: 'hand', part: 'oilFillerCap', points: 5, penalty: 2, instructionEn: 'Find the oil filler cap on the engine top. Clean around it before opening in real service.', instructionAm: 'በሞተሩ አናት ላይ ያለውን የዘይት መሙያ ክዳን ያግኙ። በእውነተኛ አገልግሎት ከመክፈትዎ በፊት አካባቢውን ያጽዱ።' }),
+      step({ id: 'tour-oil-filter', titleEn: 'Identify the oil filter', titleAm: 'የዘይት ማጣሪያውን ይለዩ', tool: 'hand', part: 'oilFilter', points: 5, penalty: 2, instructionEn: 'Find the oil filter canister on the engine side. It filters engine oil.', instructionAm: 'በሞተሩ ጎን ያለውን የዘይት ማጣሪያ ጣሳ ያግኙ። የሞተር ዘይትን ያጣራል።' }),
+      step({ id: 'tour-oil-pan', titleEn: 'Identify the oil sump', titleAm: 'የዘይት ማጠራቀሚያውን ይለዩ', tool: 'hand', part: 'oilPan', points: 5, penalty: 2, instructionEn: 'Locate the oil pan under the engine. It stores the oil returned by the pump.', instructionAm: 'ከሞተሩ በታች ያለውን የዘይት ማጠራቀሚያ ይፈልጉ። በፓምፑ የተመለሰውን ዘይት ያከማቻል።' }),
+      step({ id: 'tour-drain-plug', titleEn: 'Identify the oil drain plug', titleAm: 'የዘይት ማፍሰሻ መዝጊያውን ይለዩ', tool: 'hand', part: 'oilDrainPlug', points: 5, penalty: 2, instructionEn: 'Find the drain plug at the lowest point of the oil pan. Undercar access requires jack stands, never a jack alone.', instructionAm: 'በዘይት ማጠራቀሚያው ዝቅተኛ ነጥብ ላይ ያለውን መዝጊያ ያግኙ። ከታች መሥራት የጃክ ስታንዶች ይፈልጋል፤ በጃክ ብቻ አይደለም።' }),
+    ],
+  },
+];
 
 export function getTrainingTask(taskId: string): WorkshopTrainingTask | undefined {
   return WORKSHOP_TRAINING_TASKS.find((task) => task.id === taskId);

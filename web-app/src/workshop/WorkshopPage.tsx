@@ -54,6 +54,7 @@ import {
   SCENARIO_LABELS,
   SYSTEMS,
   VITZ_TRAINING_MODEL,
+  WORKSHOP_PARTS,
   WORKSHOP_TOOLS,
   getTool,
   getWorkshopPart,
@@ -356,6 +357,7 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
   const [exploded, setExploded] = useState(false);
   const [hiddenParts, setHiddenParts] = useState<Set<WorkshopPartId>>(() => new Set());
   const [resetCameraTrigger, setResetCameraTrigger] = useState(0);
+  const [focusCameraTrigger, setFocusCameraTrigger] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const centerPanelRef = useRef<HTMLElement | null>(null);
   const fallbackFullscreenRef = useRef(false);
@@ -516,6 +518,10 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
     const target = trainingTask.steps[trainingAttempt.stepIndex]?.targetPart;
     const part = target ? getWorkshopPart(target as WorkshopPartId) : null;
     if (part) setActiveSystem(part.system);
+    if (target) {
+      setSelectedPart(target as WorkshopPartId);
+      setFocusCameraTrigger((value) => value + 1);
+    }
   }, [mode, trainingTask, trainingAttempt?.stepIndex]);
 
   useEffect(() => {
@@ -634,6 +640,33 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
 
   const showAllParts = useCallback((): void => {
     setHiddenParts(new Set());
+  }, []);
+
+  const isolatePart = useCallback(
+    (partId: WorkshopPartId): void => {
+      const keep = new Set<WorkshopPartId>([partId]);
+      if (taskTargetPart) keep.add(taskTargetPart);
+      setHiddenParts(new Set(WORKSHOP_PARTS.map((part) => part.id).filter((id) => !keep.has(id))));
+    },
+    [taskTargetPart],
+  );
+
+  const handlePartListKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-part-nav]'));
+    if (buttons.length === 0) return;
+    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (current < 0) return;
+    event.preventDefault();
+    const next =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? buttons.length - 1
+          : event.key === 'ArrowDown'
+            ? Math.min(buttons.length - 1, current + 1)
+            : Math.max(0, current - 1);
+    buttons[next]?.focus();
   }, []);
 
   const saveAttempt = useCallback(
@@ -970,7 +1003,7 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
             </button>
           )}
         </div>
-        <div className="space-y-1">
+        <div className="space-y-1" onKeyDown={handlePartListKeyDown}>
           {systemParts.map((part) => {
             const isHidden = hiddenParts.has(part.id);
             const isTaskTarget = part.id === taskTargetPart;
@@ -985,8 +1018,9 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
               >
                 <button
                   type="button"
+                  data-part-nav
                   onClick={() => handleSelectPart(part.id, mode === 'training' ? 'scene' : 'list')}
-                  className="min-w-0 flex-1 px-2 py-2 text-left hover:bg-white/5"
+                  className="min-w-0 flex-1 px-2 py-2 text-left hover:bg-white/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-400"
                 >
                   <span className={`flex items-start gap-1.5 ${isHidden ? 'opacity-50' : ''}`}>
                     {part.testPoint ? (
@@ -1169,6 +1203,7 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
               exploded={exploded}
               hiddenParts={hiddenParts}
               resetCameraTrigger={resetCameraTrigger}
+              focusCameraTrigger={focusCameraTrigger}
               onSelectPart={(part) => handleSelectPart(part, 'scene')}
             />
           </Suspense>
@@ -1474,6 +1509,30 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
             {selectedPartInfo.electricalNode && (
               <Pill tone="cyan">Node {selectedPartInfo.electricalNode}</Pill>
             )}
+          </div>
+          <div className="flex flex-wrap gap-1">
+            <button
+              type="button"
+              onClick={() => setFocusCameraTrigger((value) => value + 1)}
+              className="inline-flex items-center gap-1 rounded-md border border-cyan-400/30 bg-cyan-400/10 px-2 py-1 text-[9px] font-bold text-cyan-200 hover:bg-cyan-400/20"
+            >
+              <CircleDot className="h-3 w-3" /> Focus camera
+            </button>
+            <button
+              type="button"
+              onClick={() => isolatePart(selectedPartInfo.id)}
+              className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/5 px-2 py-1 text-[9px] font-bold text-slate-300 hover:bg-white/10"
+            >
+              <EyeOff className="h-3 w-3" /> Isolate
+            </button>
+            <button
+              type="button"
+              disabled={hiddenParts.size === 0}
+              onClick={showAllParts}
+              className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/5 px-2 py-1 text-[9px] font-bold text-slate-300 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <RotateCcw className="h-3 w-3" /> Reset visibility
+            </button>
           </div>
           {selectedPartInfo.testPoint && (
             <button
@@ -2672,7 +2731,10 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
           selectedTool={selectedTool}
           onSelectTool={setSelectedTool}
           onSetCameraView={setCameraView}
-          onSelectPart={(partId) => handleSelectPart(partId, 'list')}
+          onSelectPart={(partId) => {
+            handleSelectPart(partId, 'list');
+            setFocusCameraTrigger((value) => value + 1);
+          }}
         />
       );
     }

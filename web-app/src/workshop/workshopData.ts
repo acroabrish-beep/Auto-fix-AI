@@ -58,7 +58,20 @@ export type WorkshopPartId =
   | 'drainArea'
   | 'fuseBox'
   | 'coolantReservoir'
-  | 'frontWheel';
+  | 'frontWheel'
+  | 'cylinderHead'
+  | 'intakeManifold'
+  | 'throttleBody'
+  | 'exhaustHeatShield'
+  | 'batteryHoldDown'
+  | 'radiatorCap'
+  | 'coolingFan'
+  | 'upperRadiatorHose'
+  | 'lowerRadiatorHose'
+  | 'thermostatHousing'
+  | 'oilFillerNeck'
+  | 'mainHarness'
+  | 'engineGround';
 
 export interface WorkshopPart {
   id: WorkshopPartId;
@@ -475,6 +488,110 @@ export const WORKSHOP_PARTS: readonly WorkshopPart[] = [
     function: 'Mounts the tyre and exposes the brake assembly when removed.',
     explanation:
       'Wheel removal requires the vehicle to be lifted and supported on axle stands. Tyre tread is a visual inspection; no wear value is fabricated.',
+    informationOnly: true,
+  },
+  {
+    id: 'cylinderHead',
+    label: 'Cylinder head',
+    system: 'engine',
+    function: 'Houses the combustion chambers, valves, camshafts and spark plug bores.',
+    explanation: 'Shown as part of the educational 1NR-FE-style assembly. No clearances or torque values are fabricated.',
+    informationOnly: true,
+  },
+  {
+    id: 'intakeManifold',
+    label: 'Intake manifold',
+    system: 'engine',
+    function: 'Distributes filtered air to each cylinder intake port.',
+    explanation: 'The manifold geometry is a training approximation; airflow is not measured.',
+    informationOnly: true,
+  },
+  {
+    id: 'throttleBody',
+    label: 'Throttle body',
+    system: 'engine',
+    function: 'Controls airflow into the engine with an electronically actuated throttle plate.',
+    explanation: 'The throttle plate animates with the simulated throttle. It is not a real actuator measurement.',
+    informationOnly: true,
+  },
+  {
+    id: 'exhaustHeatShield',
+    label: 'Exhaust manifold heat shield',
+    system: 'engine',
+    function: 'Protects nearby components and technicians from exhaust heat.',
+    explanation: 'The shield is shown for identification. Exhaust temperature is not measured.',
+    informationOnly: true,
+  },
+  {
+    id: 'batteryHoldDown',
+    label: 'Battery hold-down',
+    system: 'electrical',
+    function: 'Secures the battery against movement and vibration.',
+    explanation: 'A loose battery can short against the hood or chassis. No clamp torque is invented here.',
+    informationOnly: true,
+  },
+  {
+    id: 'radiatorCap',
+    label: 'Radiator cap',
+    system: 'cooling',
+    function: 'Seals the cooling system and maintains operating pressure.',
+    explanation: 'Never open a hot pressurised cooling system. Pressure rating is vehicle-specific OEM data.',
+    informationOnly: true,
+  },
+  {
+    id: 'coolingFan',
+    label: 'Cooling fan',
+    system: 'cooling',
+    function: 'Draws air through the radiator when the engine is hot or the A/C is on.',
+    explanation: 'The fan spins with the simulated fan-speed value. Keep hands clear in real operation.',
+    informationOnly: true,
+  },
+  {
+    id: 'upperRadiatorHose',
+    label: 'Upper radiator hose',
+    system: 'cooling',
+    function: 'Carries hot coolant from the engine to the radiator.',
+    explanation: 'Inspect for cracks, swelling and leaks when the engine is cold. No pressure value is fabricated.',
+    informationOnly: true,
+  },
+  {
+    id: 'lowerRadiatorHose',
+    label: 'Lower radiator hose',
+    system: 'cooling',
+    function: 'Returns cooled coolant from the radiator to the engine.',
+    explanation: 'Often fitted with a spring or reinforced wall to resist collapse when hot.',
+    informationOnly: true,
+  },
+  {
+    id: 'thermostatHousing',
+    label: 'Thermostat housing',
+    system: 'cooling',
+    function: 'Houses the coolant thermostat that regulates engine warm-up.',
+    explanation: 'The simulated thermostat fault affects coolant temperature in the Vitz model.',
+    informationOnly: true,
+  },
+  {
+    id: 'oilFillerNeck',
+    label: 'Oil filler neck',
+    system: 'lubrication',
+    function: 'Provides the opening for adding engine oil; the cap seals it.',
+    explanation: 'Clean around the neck before opening to avoid dirt entering the engine.',
+    informationOnly: true,
+  },
+  {
+    id: 'mainHarness',
+    label: 'Main wiring harness',
+    system: 'electrical',
+    function: 'Routes power, ground and signal circuits between the engine, battery and control modules.',
+    explanation: 'The harness is visual. Individual connector voltages come from the verified circuit model only at supported test points.',
+    informationOnly: true,
+  },
+  {
+    id: 'engineGround',
+    label: 'Engine ground strap',
+    system: 'electrical',
+    function: 'Provides the return path from the engine to the battery negative.',
+    explanation: 'A resistive ground can cause slow cranking and dim lights; the circuit engine models ground voltage drop.',
     informationOnly: true,
   },
 ] as const;

@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { applyTaskAction } from '../core/stateMachine';
-import { WORKSHOP_TRAINING_TASKS, getTrainingTask } from './trainingTasks';
+import { WORKSHOP_TRAINING_TASKS, getTrainingTask, ENGINE_BAY_TOUR_TASK_ID } from './trainingTasks';
 import { createTrainingAttempt } from './trainingStore';
 import { getTool, getWorkshopPart, type WorkshopPartId, type WorkshopToolId } from './workshopData';
 
 describe('workshop training task catalogue', () => {
-  it('ships the eight priority activities with unique ids', () => {
-    expect(WORKSHOP_TRAINING_TASKS).toHaveLength(8);
-    expect(new Set(WORKSHOP_TRAINING_TASKS.map((task) => task.id)).size).toBe(8);
+  it('ships the eight priority activities plus the engine bay tour with unique ids', () => {
+    expect(WORKSHOP_TRAINING_TASKS).toHaveLength(9);
+    expect(new Set(WORKSHOP_TRAINING_TASKS.map((task) => task.id)).size).toBe(9);
     for (const id of [
       'training_oil_service',
       'training_battery',
@@ -17,9 +17,34 @@ describe('workshop training task catalogue', () => {
       'training_cooling',
       'training_obd',
       'training_brakes_tyres',
+      ENGINE_BAY_TOUR_TASK_ID,
     ]) {
       expect(getTrainingTask(id), id).toBeDefined();
     }
+  });
+
+  it('runs the engine bay tour as hand-tool identification over the full component sequence', () => {
+    const tour = getTrainingTask(ENGINE_BAY_TOUR_TASK_ID)!;
+    expect(tour.steps.length).toBeGreaterThanOrEqual(12);
+    expect(tour.steps.every((item) => item.requiredTool === 'hand')).toBe(true);
+    expect(tour.steps.map((item) => item.targetPart)).toEqual(
+      expect.arrayContaining([
+        'battery',
+        'batteryPositive',
+        'batteryNegative',
+        'alternator',
+        'starter',
+        'fuseBox',
+        'airFilterBox',
+        'throttleBody',
+        'radiator',
+        'coolantReservoir',
+        'oilFillerCap',
+        'oilFilter',
+        'oilPan',
+        'oilDrainPlug',
+      ]),
+    );
   });
 
   it('gives every step bilingual instructions, valid tools/parts and complete prerequisites', () => {

@@ -65,6 +65,19 @@ export const EXPLODE_OFFSETS: Record<WorkshopPartId, Vec3> = {
   fuseBox: { x: 0.1, y: 0.4, z: -0.4 },
   coolantReservoir: { x: 0.3, y: 0.35, z: 0.35 },
   frontWheel: { x: 0.2, y: 0, z: 0.55 },
+  cylinderHead: { x: 0, y: 0.45, z: 0 },
+  intakeManifold: { x: 0.2, y: 0.3, z: -0.3 },
+  throttleBody: { x: 0.35, y: 0.2, z: -0.2 },
+  exhaustHeatShield: { x: 0.1, y: 0.2, z: 0.35 },
+  batteryHoldDown: { x: 0.1, y: 0.4, z: 0.2 },
+  radiatorCap: { x: 0.5, y: 0.35, z: 0.2 },
+  coolingFan: { x: 0.55, y: 0.1, z: 0 },
+  upperRadiatorHose: { x: 0.4, y: 0.25, z: 0.2 },
+  lowerRadiatorHose: { x: 0.4, y: -0.15, z: 0.2 },
+  thermostatHousing: { x: 0.3, y: 0.25, z: -0.15 },
+  oilFillerNeck: { x: 0.1, y: 0.5, z: 0.2 },
+  mainHarness: { x: 0.2, y: 0.3, z: -0.3 },
+  engineGround: { x: -0.1, y: 0.2, z: 0.3 },
 };
 
 /** Offset for one part. Every selectable part has an explicit offset. */

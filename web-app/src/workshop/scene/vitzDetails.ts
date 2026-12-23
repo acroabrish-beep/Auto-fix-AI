@@ -77,6 +77,16 @@ export function buildVitzExteriorDetails({ car, materials }: VitzDetailDeps): Vi
         namedParts,
       );
     }
+    // Rubber beltline seal under the side glass.
+    mesh(
+      group,
+      `xp130-window-belt-seal-${label}`,
+      new THREE.BoxGeometry(1.72, 0.018, 0.018),
+      materials.trim,
+      [-0.38, 1.055, side * 0.858],
+      [0, 0, 0],
+      namedParts,
+    );
     // Rocker/sill extension and mud flaps.
     mesh(
       group,

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { TrainingPanel } from './TrainingPanel';
 import { useTrainingStore } from './trainingStore';
-import { getTrainingTask } from './trainingTasks';
+import { ENGINE_BAY_TOUR_TASK_ID, getTrainingTask } from './trainingTasks';
 
 describe('TrainingPanel', () => {
   const task = getTrainingTask('training_oil_service')!;
@@ -13,7 +13,7 @@ describe('TrainingPanel', () => {
     useTrainingStore.setState({ activeTaskId: task.id, attempts: {} });
   });
 
-  it('lists all eight activities and arms the required tool for the current step', () => {
+  it('lists all training activities and arms the required tool for the current step', () => {
     const onSelectTool = vi.fn();
     const onSetCameraView = vi.fn();
     render(
@@ -26,7 +26,7 @@ describe('TrainingPanel', () => {
       />,
     );
     const select = screen.getByRole('combobox') as HTMLSelectElement;
-    expect(select.options).toHaveLength(8);
+    expect(select.options).toHaveLength(9);
     fireEvent.click(screen.getByRole('button', { name: /Hand \/ new part/i }));
     expect(onSelectTool).toHaveBeenCalledWith('hand');
 
@@ -54,5 +54,24 @@ describe('TrainingPanel', () => {
       useTrainingStore.getState().act(task.id, first.requiredTool, first.targetPart);
     });
     expect(useTrainingStore.getState().attempts[task.id].stepIndex).toBe(1);
+  });
+
+  it('starts the engine bay tour, switches to the engine view and locates the first component', () => {
+    const onSelectPart = vi.fn();
+    const onSetCameraView = vi.fn();
+    render(
+      <TrainingPanel
+        language="en"
+        selectedTool={null}
+        onSelectTool={vi.fn()}
+        onSetCameraView={onSetCameraView}
+        onSelectPart={onSelectPart}
+      />,
+    );
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: ENGINE_BAY_TOUR_TASK_ID } });
+    expect(onSetCameraView).toHaveBeenCalledWith('engine');
+    fireEvent.click(screen.getByRole('button', { name: /Locate part/i }));
+    expect(onSelectPart).toHaveBeenCalledWith('battery');
+    expect(screen.getByTestId('training-panel').textContent).toContain('Identify the 12V battery');
   });
 });
