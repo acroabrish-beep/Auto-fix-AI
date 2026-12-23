@@ -33,6 +33,7 @@ vi.mock('./WorkshopScene', async () => {
       hiddenParts?: Set<string>;
       resetCameraTrigger?: number;
       selectedPart?: string | null;
+      cameraView?: string;
     }) =>
       React.createElement('div', {
         'data-testid': 'mock-scene',
@@ -40,6 +41,7 @@ vi.mock('./WorkshopScene', async () => {
         'data-hidden': Array.from(props.hiddenParts ?? []).join(','),
         'data-reset': String(props.resetCameraTrigger ?? 0),
         'data-selected': props.selectedPart ?? '',
+        'data-view': props.cameraView ?? '',
       }),
   };
 });
@@ -149,6 +151,28 @@ describe('3D scene controls UI', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'English' }));
     expect(screen.getByTestId('inspection-reference').textContent).toMatch(/General reference/i);
+  });
+
+  it('switches through every camera preset including front, rear, side and top', async () => {
+    renderPage();
+    await screen.findByTestId('mock-scene');
+    const views: Array<[string, string]> = [
+      ['Exterior', 'exterior'],
+      ['Front', 'front'],
+      ['Rear', 'rear'],
+      ['Side', 'side'],
+      ['Top', 'top'],
+      ['Engine bay', 'engine'],
+      ['Interior', 'interior'],
+      ['Underbody', 'underbody'],
+      ['Brakes', 'brakes'],
+    ];
+    for (const [label, id] of views) {
+      const matches = screen.getAllByRole('button', { name: label });
+      const cameraButton = matches.find((button) => button.getAttribute('aria-pressed') !== null) ?? matches[matches.length - 1];
+      fireEvent.click(cameraButton);
+      expect(screen.getByTestId('mock-scene').getAttribute('data-view'), label).toBe(id);
+    }
   });
 
   it('shows an honest 2D fallback when WebGL is unavailable', async () => {
