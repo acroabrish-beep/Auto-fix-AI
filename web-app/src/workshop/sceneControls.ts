@@ -62,6 +62,9 @@ export const EXPLODE_OFFSETS: Record<WorkshopPartId, Vec3> = {
 
   jackPoint: { x: 0.1, y: -0.15, z: 0.55 },
   drainArea: { x: 0, y: -0.1, z: 0 },
+  fuseBox: { x: 0.1, y: 0.4, z: -0.4 },
+  coolantReservoir: { x: 0.3, y: 0.35, z: 0.35 },
+  frontWheel: { x: 0.2, y: 0, z: 0.55 },
 };
 
 /** Offset for one part. Every selectable part has an explicit offset. */

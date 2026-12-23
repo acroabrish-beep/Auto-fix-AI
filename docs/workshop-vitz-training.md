@@ -1,0 +1,61 @@
+# Vitz XP130 3D Workshop Notes
+
+## Vehicle target
+
+The locked training specification is a **Toyota Vitz XP130 (2010–2014) with the
+1NR-FE 1.3L engine**. The app consistently uses that identity in the workshop,
+component catalogue, diagnostics and bilingual material.
+
+## Model source and accuracy
+
+- **No licensed XP130 GLB/GLTF asset is installed.** A web-model search could
+  not be completed in this environment, and no unverified third-party asset was
+  downloaded or committed.
+- The vehicle is a **procedural Three.js training model**: an extruded rounded
+  hatchback shell, glazed cabin, separate hood/doors/hatch, wheels with brake
+  assemblies, a detailed DOHC engine assembly, wiring harness, and an
+  XP130-inspired exterior-detail layer (`scene/vitzDetails.ts`).
+- `VITZ_TRAINING_MODEL` in `workshopData.ts` records the model identity,
+  accuracy note and `licensedAsset: null`. No claim of OEM CAD, manufacturer
+  accuracy or photorealism is made.
+- Component placement, dimensions, torque values and fluid capacities are
+  educational approximations or omitted. Always use Toyota service data for
+  real work.
+
+## Camera and interaction
+
+Nine view presets are defined in `CAMERA_VIEW_PRESETS`: exterior, front, rear,
+side, top, engine bay, underbody, interior and brakes. The canvas supports:
+
+- left-drag orbit,
+- right-drag or Shift-drag pan,
+- wheel/pinch zoom,
+- click raycasting for registered parts,
+- hood, door and hatch controls,
+- exploded/ghost/cutaway/wire scene modes,
+- reset camera.
+
+## Training activities
+
+`trainingTasks.ts` defines eight bilingual activities on the shared task state
+machine:
+
+1. Engine oil & filter service
+2. 12V battery inspection & voltage test
+3. Charging system & alternator diagnosis
+4. Starter circuit diagnosis
+5. Fuse & relay inspection
+6. Cooling system inspection
+7. OBD-II fault-code interpretation
+8. Brake & tyre inspection
+
+Each step declares a compatible tool, target part, prerequisites, a safety flag,
+points/penalty, and English/Amharic instructions, hints, errors and success
+feedback. `trainingStore.ts` persists progress under
+`autofix.workshop-training.v1`. Unsafe shortcuts past an intervening safety step
+are blocked and recorded as safety violations.
+
+## Simulation disclaimer
+
+All electrical values, DTCs, temperatures, pressures and engine responses are
+simulated training data. They are not live OBD-II or vehicle measurements.

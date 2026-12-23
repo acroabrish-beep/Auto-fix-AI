@@ -55,7 +55,10 @@ export type WorkshopPartId =
   | 'dashboard'
   | 'ignitionSwitch'
   | 'jackPoint'
-  | 'drainArea';
+  | 'drainArea'
+  | 'fuseBox'
+  | 'coolantReservoir'
+  | 'frontWheel';
 
 export interface WorkshopPart {
   id: WorkshopPartId;
@@ -445,6 +448,33 @@ export const WORKSHOP_PARTS: readonly WorkshopPart[] = [
     system: 'underbody',
     function: 'Area under the oil pan where the drain pan is placed.',
     explanation: 'Place the drain pan before removing the drain plug.',
+    informationOnly: true,
+  },
+  {
+    id: 'fuseBox',
+    label: 'Fuse & relay box',
+    system: 'electrical',
+    function: 'Houses fuses and relays that protect the vehicle circuits.',
+    explanation:
+      'Inspect fuses only with the ignition OFF. This simulator does not invent fuse ratings or continuity values; use the diagnostics scenario for a modelled open-fuse fault.',
+    informationOnly: true,
+  },
+  {
+    id: 'coolantReservoir',
+    label: 'Coolant reservoir',
+    system: 'cooling',
+    function: 'Stores coolant expansion volume and allows level inspection.',
+    explanation:
+      'Check the level only when the engine is cold. The simulated coolant temperature is shown in diagnostics; no real pressure or temperature is measured.',
+    informationOnly: true,
+  },
+  {
+    id: 'frontWheel',
+    label: 'Front left wheel & tyre',
+    system: 'brakes',
+    function: 'Mounts the tyre and exposes the brake assembly when removed.',
+    explanation:
+      'Wheel removal requires the vehicle to be lifted and supported on axle stands. Tyre tread is a visual inspection; no wear value is fabricated.',
     informationOnly: true,
   },
 ] as const;
@@ -1001,10 +1031,59 @@ export const KEY_STATE_LABELS: Record<string, string> = {
   running: 'Running',
 };
 
-export type CameraView = 'exterior' | 'engine' | 'underbody' | 'interior' | 'brakes';
+export type CameraView =
+  | 'exterior'
+  | 'front'
+  | 'rear'
+  | 'side'
+  | 'top'
+  | 'engine'
+  | 'underbody'
+  | 'interior'
+  | 'brakes';
+
+/**
+ * Identity of the training vehicle actually rendered. `licensedAsset` stays
+ * null until a verified, appropriately licensed GLB is added.
+ */
+export const VITZ_TRAINING_MODEL = {
+  id: 'vitz-xp130-inspired-procedural',
+  name: 'Toyota Vitz XP130-inspired training hatchback',
+  modelYears: '2010–2014 target specification',
+  engine: '1NR-FE 1.3L target specification',
+  source: 'Procedural Three.js geometry',
+  licensedAsset: null,
+  accuracyNote:
+    'Educational approximation of a Vitz XP130 hatchback, not OEM CAD, photorealistic, or a manufacturer service manual.',
+} as const;
+
+export interface CameraViewPreset {
+  position: readonly [number, number, number];
+  target: readonly [number, number, number];
+}
+
+/**
+ * Educational camera presets for the procedural training car. Positions are in
+ * scene metres and are chosen for visibility, not from Toyota CAD data.
+ */
+export const CAMERA_VIEW_PRESETS: Record<CameraView, CameraViewPreset> = {
+  exterior: { position: [5.6, 2.3, 5.2], target: [0, 0.82, 0] },
+  front: { position: [5.0, 1.25, 0.02], target: [0.3, 0.72, 0] },
+  rear: { position: [-4.9, 1.4, 0.02], target: [-0.2, 0.78, 0] },
+  side: { position: [0.02, 1.15, 5.3], target: [0, 0.78, 0] },
+  top: { position: [0.02, 6.4, 0.03], target: [0, 0.45, 0] },
+  engine: { position: [3.5, 2.2, 2.5], target: [1.18, 0.8, 0.08] },
+  underbody: { position: [2.8, 0.46, 2.35], target: [1.02, 0.42, 0.02] },
+  interior: { position: [-0.22, 1.23, 0.43], target: [0.72, 1.06, 0.28] },
+  brakes: { position: [2.8, 0.76, 2.4], target: [1.33, 0.38, 0.8] },
+};
 
 export const CAMERA_VIEW_LABELS: Record<CameraView, string> = {
   exterior: 'Exterior',
+  front: 'Front',
+  rear: 'Rear',
+  side: 'Side',
+  top: 'Top',
   engine: 'Engine bay',
   underbody: 'Underbody',
   interior: 'Interior',

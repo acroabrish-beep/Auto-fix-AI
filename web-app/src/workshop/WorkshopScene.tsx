@@ -4,6 +4,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import type { KeyState } from '../lab/engine/circuit';
 import type { CameraView, WorkshopPartId } from './workshopData';
+import { CAMERA_VIEW_PRESETS } from './workshopData';
 import { pistonTravel, valveLift } from './engineKinematics';
 import { explodeOffset, explodedPosition, isPartVisible } from './sceneControls';
 import type { VitzFaultId } from './vitz/vitzData';
@@ -23,6 +24,7 @@ import {
 import { WorkshopAudio } from './scene/audio';
 import { buildElectricalHarness, type HarnessHandles } from './scene/electricalHarness';
 import { buildEngineAssembly, type EngineAssemblyHandles } from './scene/engineAssembly';
+import { buildVitzExteriorDetails } from './scene/vitzDetails';
 
 export type SceneViewMode = 'normal' | 'ghost' | 'cutaway' | 'wire';
 
@@ -123,17 +125,6 @@ interface SceneHandles {
   headlightsOn: boolean;
   hazardOn: boolean;
 }
-
-const VIEW_PRESETS: Record<
-  CameraView,
-  { position: [number, number, number]; target: [number, number, number] }
-> = {
-  exterior: { position: [5.6, 2.3, 5.2], target: [0, 0.82, 0] },
-  engine: { position: [3.5, 2.2, 2.5], target: [1.18, 0.8, 0.08] },
-  underbody: { position: [2.8, 0.46, 2.35], target: [1.02, 0.42, 0.02] },
-  interior: { position: [-0.22, 1.23, 0.43], target: [0.72, 1.06, 0.28] },
-  brakes: { position: [2.8, 0.76, 2.4], target: [1.33, 0.38, 0.8] },
-};
 
 /** Positions of the six electrical test points, used for probe markers. */
 const PART_ANCHORS: Partial<Record<WorkshopPartId, [number, number, number]>> = {
@@ -555,6 +546,27 @@ export default function WorkshopScene({
     const rubberMaterial = new THREE.MeshStandardMaterial({ color: 0x11161d, roughness: 0.95 });
     const silverMaterial = makeMaterial(0xb8c2cc, 0.85, 0.28);
     const darkMetalMaterial = makeMaterial(0x374151, 0.55, 0.55);
+
+    buildVitzExteriorDetails({
+      car,
+      materials: {
+        body: makeBodyMaterial(0x184a74),
+        trim: trimMaterial,
+        chrome: silverMaterial,
+        amber: new THREE.MeshStandardMaterial({
+          color: 0xf59e0b,
+          emissive: 0xf59e0b,
+          emissiveIntensity: 0.08,
+          roughness: 0.35,
+        }),
+        red: new THREE.MeshStandardMaterial({
+          color: 0x7f1d1d,
+          emissive: 0xef4444,
+          emissiveIntensity: 0.08,
+          roughness: 0.35,
+        }),
+      },
+    });
 
     // Smooth lower side panels with open wheel arches. The extrude gives the
     // body a rounded shoulder instead of a stack of rectangular boxes.
@@ -1324,17 +1336,18 @@ export default function WorkshopScene({
         transparent: true,
         opacity: 0.78,
       }),
+      'coolantReservoir',
     );
     coolantReservoir.position.set(1.6, 0.88, 0.55);
     car.add(coolantReservoir);
-    const coolantCap = cylinder(0.04, 0.04, 0.035, makeMaterial(0xfacc15, 0.4, 0.45), undefined, 12);
+    const coolantCap = cylinder(0.04, 0.04, 0.035, makeMaterial(0xfacc15, 0.4, 0.45), 'coolantReservoir', 12);
     coolantCap.position.set(1.6, 0.98, 0.55);
     car.add(coolantCap);
 
-    const fuseBox = roundedBox(0.23, 0.1, 0.2, 0.02, makeMaterial(0x111827, 0.3, 0.6));
+    const fuseBox = roundedBox(0.23, 0.1, 0.2, 0.02, makeMaterial(0x111827, 0.3, 0.6), 'fuseBox');
     fuseBox.position.set(0.84, 0.83, -0.58);
     car.add(fuseBox);
-    const fuseLid = roundedBox(0.21, 0.025, 0.18, 0.01, makeMaterial(0x334155, 0.25, 0.6));
+    const fuseLid = roundedBox(0.21, 0.025, 0.18, 0.01, makeMaterial(0x334155, 0.25, 0.6), 'fuseBox');
     fuseLid.position.set(0.84, 0.89, -0.58);
     car.add(fuseLid);
     const ecu = roundedBox(0.18, 0.055, 0.25, 0.015, makeMaterial(0x64748b, 0.7, 0.4));
@@ -1400,6 +1413,7 @@ export default function WorkshopScene({
       tire.castShadow = true;
       tire.receiveShadow = true;
       wheel.add(tire);
+      if (axleX > 0) addPart('frontWheel', tire);
 
       const rimBarrel = new THREE.Mesh(
         new THREE.CylinderGeometry(0.195, 0.195, 0.18, 24, 1, true),
@@ -2161,7 +2175,7 @@ export default function WorkshopScene({
   useEffect(() => {
     const handles = sceneRef.current;
     if (!handles) return;
-    const preset = VIEW_PRESETS[cameraView];
+    const preset = CAMERA_VIEW_PRESETS[cameraView];
     handles.target.set(preset.target[0], preset.target[1], preset.target[2]);
     handles.camera.position.set(preset.position[0], preset.position[1], preset.position[2]);
     handles.spherical.setFromVector3(handles.camera.position.clone().sub(handles.target));

@@ -45,6 +45,7 @@ vi.mock('./WorkshopScene', async () => {
 });
 
 import { WorkshopPage } from './WorkshopPage';
+import { useTrainingStore } from './trainingStore';
 
 function renderPage(): void {
   render(
@@ -148,5 +149,34 @@ describe('3D scene controls UI', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'English' }));
     expect(screen.getByTestId('inspection-reference').textContent).toMatch(/General reference/i);
+  });
+
+  it('shows an honest 2D fallback when WebGL is unavailable', async () => {
+    render(
+      <MemoryRouter>
+        <WorkshopPage forceWebGL={false} />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByTestId('workshop-fallback')).toBeTruthy();
+    expect(screen.getByTestId('fallback-lab')).toBeTruthy();
+    expect(screen.getByTestId('simulated-notice').textContent).toMatch(/SIMULATED/);
+  });
+
+  it('runs a compatible tool on a training task and persists the advanced step', async () => {
+    localStorage.removeItem('autofix.workshop-training.v1');
+    useTrainingStore.setState({ activeTaskId: 'training_oil_service', attempts: {} });
+    renderPage();
+    await screen.findByTestId('mock-scene');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Training tasks' }));
+    await screen.findByTestId('training-panel');
+    fireEvent.click(screen.getByRole('button', { name: /Hand \/ new part/i }));
+    const hood = await screen.findByRole('button', { name: /^Bonnet \/ hood/i });
+    fireEvent.click(hood);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('training-panel').textContent).toContain('Step 2/8');
+    });
+    expect(localStorage.getItem('autofix.workshop-training.v1')).toContain('"stepIndex":1');
   });
 });

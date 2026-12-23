@@ -24,6 +24,7 @@ import {
   Hand,
   Info,
   KeyRound,
+  ListChecks,
   Loader2,
   Maximize2,
   Minimize2,
@@ -52,6 +53,7 @@ import {
   OIL_PASS_SCORE,
   SCENARIO_LABELS,
   SYSTEMS,
+  VITZ_TRAINING_MODEL,
   WORKSHOP_TOOLS,
   getTool,
   getWorkshopPart,
@@ -76,6 +78,9 @@ import {
 import { ANATOMY_GROUPS, pickAnatomyText } from './anatomy';
 import { getComponentInspection } from './componentInspectionData';
 import { GuidedWorkshopPanel } from './GuidedWorkshopPanel';
+import { TrainingPanel } from './TrainingPanel';
+import { useTrainingStore } from './trainingStore';
+import { getTrainingTask } from './trainingTasks';
 import {
   attemptOilChangeAction,
   clearOilChangeState,
@@ -127,11 +132,12 @@ const SERVICEABLE_ENGINE_PARTS = new Set<WorkshopPartId>([
   'valves',
 ]);
 
-type WorkshopMode = 'explore' | 'guided' | 'inspect' | 'oil' | 'diagnostics' | 'multimeter' | 'dzire';
+type WorkshopMode = 'explore' | 'guided' | 'training' | 'inspect' | 'oil' | 'diagnostics' | 'multimeter' | 'dzire';
 
 const MODES: Array<{ id: WorkshopMode; label: string; icon: React.ReactNode }> = [
   { id: 'explore', label: 'Explore', icon: <Eye className="h-4 w-4" /> },
   { id: 'guided', label: 'Guided training', icon: <GraduationCap className="h-4 w-4" /> },
+  { id: 'training', label: 'Training tasks', icon: <ListChecks className="h-4 w-4" /> },
   { id: 'inspect', label: 'Inspect', icon: <CircleDot className="h-4 w-4" /> },
   { id: 'oil', label: 'Oil change', icon: <Droplets className="h-4 w-4" /> },
   { id: 'diagnostics', label: 'Diagnostics', icon: <Gauge className="h-4 w-4" /> },
@@ -383,6 +389,10 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
   const [probeMessage, setProbeMessage] = useState<string | null>(null);
 
   const [selectedTool, setSelectedTool] = useState<WorkshopToolId | null>(null);
+  const trainingActiveTaskId = useTrainingStore((state) => state.activeTaskId);
+  const trainingAttempts = useTrainingStore((state) => state.attempts);
+  const trainingTask = getTrainingTask(trainingActiveTaskId);
+  const trainingAttempt = trainingTask ? trainingAttempts[trainingTask.id] : undefined;
   const [oilState, setOilState] = useState<OilChangeState>(
     () => loadOilChangeState() ?? createOilChangeState(),
   );
@@ -486,7 +496,9 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
       ? currentOilStep?.part ?? null
       : mode === 'inspect' && !inspectionState.completed
         ? currentInspectionTarget?.part ?? null
-        : null;
+        : mode === 'training' && trainingTask && trainingAttempt && !trainingAttempt.completed
+          ? (trainingTask.steps[trainingAttempt.stepIndex]?.targetPart as WorkshopPartId | undefined) ?? null
+          : null;
 
   // Keep the current task target visible so a visibility toggle can never make
   // a required component impossible to click.
@@ -496,6 +508,15 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
       previous.has(taskTargetPart) ? toggleHiddenPart(previous, taskTargetPart) : previous,
     );
   }, [taskTargetPart]);
+
+  // In training mode, follow the current step's system so its part is in the
+  // accessible left-hand list as well as the 3D scene.
+  useEffect(() => {
+    if (mode !== 'training' || !trainingTask || !trainingAttempt) return;
+    const target = trainingTask.steps[trainingAttempt.stepIndex]?.targetPart;
+    const part = target ? getWorkshopPart(target as WorkshopPartId) : null;
+    if (part) setActiveSystem(part.system);
+  }, [mode, trainingTask, trainingAttempt?.stepIndex]);
 
   useEffect(() => {
     setInspectionLanguage(langCode === 'am' ? 'am' : 'en');
@@ -691,6 +712,12 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
       setOpenHood(true);
       setXray(false);
       setActiveSystem('electrical');
+    } else if (next === 'training') {
+      const definition = getTrainingTask(useTrainingStore.getState().activeTaskId);
+      setCameraView(definition?.cameraView ?? 'engine');
+      setOpenHood(true);
+      setXray(false);
+      setActiveSystem('engine');
     } else if (next === 'diagnostics') {
       setCameraView('interior');
       setOpenHood(false);
@@ -744,14 +771,26 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
         return;
       }
 
+      if (mode === 'training' && trainingTask) {
+        if (!selectedTool) return;
+        useTrainingStore.getState().act(trainingTask.id, selectedTool, partId);
+        return;
+      }
+
       if (mode === 'inspect') {
         setInspectionState((prev) => inspectPart(prev, partId));
       }
     },
-    [mode, activeProbe, selectedTool],
+    [mode, activeProbe, selectedTool, trainingTask],
   );
 
   const handleToolSelect = (toolId: WorkshopToolId): void => {
+    if (mode === 'training') {
+      const tool = getTool(toolId);
+      if (!tool || !tool.implemented) return;
+      setSelectedTool(toolId);
+      return;
+    }
     if (toolId === 'multimeter') {
       changeMode('multimeter');
       return;
@@ -946,7 +985,7 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
               >
                 <button
                   type="button"
-                  onClick={() => handleSelectPart(part.id, 'list')}
+                  onClick={() => handleSelectPart(part.id, mode === 'training' ? 'scene' : 'list')}
                   className="min-w-0 flex-1 px-2 py-2 text-left hover:bg-white/5"
                 >
                   <span className={`flex items-start gap-1.5 ${isHidden ? 'opacity-50' : ''}`}>
@@ -2478,11 +2517,13 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
             <div className="flex gap-1 overflow-x-auto pb-1">
               {WORKSHOP_TOOLS.map((tool) => {
                 const active =
-                  tool.id === 'multimeter'
-                    ? mode === 'multimeter'
-                    : tool.id === 'obdScanner'
-                      ? mode === 'diagnostics'
-                      : selectedTool === tool.id;
+                  mode === 'training'
+                    ? selectedTool === tool.id
+                    : tool.id === 'multimeter'
+                      ? mode === 'multimeter'
+                      : tool.id === 'obdScanner'
+                        ? mode === 'diagnostics'
+                        : selectedTool === tool.id;
 
                 return (
                   <button
@@ -2550,6 +2591,26 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
                   <span>Mistakes {inspectionState.mistakes}</span>
                 </div>
               </>
+            ) : mode === 'training' && trainingTask ? (
+              <>
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-bold uppercase tracking-wide text-slate-400">
+                    {trainingTask.unit}
+                  </span>
+                  <span className="text-slate-300">
+                    {trainingAttempt ? Math.min(trainingAttempt.stepIndex + 1, trainingTask.steps.length) : 1} / {trainingTask.steps.length}
+                  </span>
+                </div>
+                <ProgressBar
+                  value={trainingAttempt ? Math.min(1, trainingAttempt.stepIndex / trainingTask.steps.length) : 0}
+                  className="mt-1.5"
+                />
+                <div className="mt-1 flex items-center justify-between gap-2 text-[9px] text-slate-500">
+                  <span>Points {trainingAttempt?.earned ?? 0}</span>
+                  <span>Mistakes {trainingAttempt?.mistakes ?? 0}</span>
+                  <span>Safety {trainingAttempt?.safetyViolations ?? 0}</span>
+                </div>
+              </>
             ) : mode === 'diagnostics' ? (
               <div className="flex items-center justify-between gap-2 text-[10px]">
                 <span className="font-bold uppercase tracking-wide text-slate-400">
@@ -2604,6 +2665,17 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
       );
     }
     if (mode === 'oil') return renderOilPanel();
+    if (mode === 'training') {
+      return (
+        <TrainingPanel
+          language={langCode === 'am' ? 'am' : 'en'}
+          selectedTool={selectedTool}
+          onSelectTool={setSelectedTool}
+          onSetCameraView={setCameraView}
+          onSelectPart={(partId) => handleSelectPart(partId, 'list')}
+        />
+      );
+    }
     if (mode === 'inspect') return renderInspectPanel();
     if (mode === 'diagnostics') return renderDiagnosticsPanel();
     if (mode === 'multimeter') return renderMultimeterPanel();
@@ -2676,6 +2748,9 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
               AutoFix AI · TVET practical training
             </p>
             <h1 className="text-lg font-bold leading-tight text-white">3D Automotive Workshop</h1>
+            <p className="text-[10px] text-slate-500" data-testid="vehicle-model-note">
+              {VITZ_TRAINING_MODEL.name} · {VITZ_TRAINING_MODEL.accuracyNote}
+            </p>
           </div>
         </div>
 
