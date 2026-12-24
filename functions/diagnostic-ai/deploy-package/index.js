@@ -26,7 +26,7 @@ const projectId = process.env.APPWRITE_PROJECT_ID;
 const apiKey = process.env.APPWRITE_API_KEY;
 const databaseId = process.env.APPWRITE_DATABASE_ID || 'autofix-ai-db';
 const geminiApiKey = process.env.GEMINI_API_KEY || '';
-const geminiModel = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+const geminiModel = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
 const COURSE_MATERIALS_BUCKET = 'course-materials';
 const MAX_MATERIAL_FILE_SIZE = 10 * 1024 * 1024;
@@ -1081,24 +1081,364 @@ async function getCourseMaterialFile(actorProfile, payload) {
 /* Diagnostic actions                                                          */
 /* -------------------------------------------------------------------------- */
 
-async function runDiagnostic(payload) {
-  if (!geminiApiKey) {
-    throw new Error('AI diagnostics is not configured yet. Please add GEMINI_API_KEY to the function environment.');
+const DIAGNOSTIC_RESPONSE_FIELDS = [
+  'summary',
+  'possibleCauses',
+  'recommendedChecks',
+  'nextSteps',
+  'safetyNotes',
+  'confidence',
+  'disclaimer',
+];
+
+const DIAGNOSTIC_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    summary: { type: 'STRING' },
+    possibleCauses: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          title: { type: 'STRING' },
+          description: { type: 'STRING' },
+          probability: { type: 'NUMBER' },
+        },
+        required: ['title', 'description', 'probability'],
+      },
+    },
+    recommendedChecks: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          title: { type: 'STRING' },
+          description: { type: 'STRING' },
+          toolsRequired: { type: 'ARRAY', items: { type: 'STRING' } },
+        },
+        required: ['title', 'description', 'toolsRequired'],
+      },
+    },
+    nextSteps: { type: 'ARRAY', items: { type: 'STRING' } },
+    safetyNotes: { type: 'ARRAY', items: { type: 'STRING' } },
+    confidence: { type: 'NUMBER' },
+    disclaimer: { type: 'STRING' },
+  },
+  required: DIAGNOSTIC_RESPONSE_FIELDS,
+};
+
+const MAX_AI_RESPONSE_CHARS = 256 * 1024;
+
+export class DiagnosticAIError extends Error {
+  constructor(message, code = 'invalid_ai_response', statusCode = 502) {
+    super(message);
+    this.name = 'DiagnosticAIError';
+    this.code = code;
+    this.statusCode = statusCode;
+  }
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function extractFencedJsonBlocks(text) {
+  const blocks = [];
+  const fencePattern = /```[a-zA-Z0-9_-]*[ \t]*\r?\n?([\s\S]*?)```/g;
+  let match;
+  while ((match = fencePattern.exec(text)) !== null) {
+    blocks.push(match[1].trim());
+  }
+  return blocks.filter(Boolean);
+}
+
+function extractFirstBalancedJsonObject(text) {
+  const start = text.indexOf('{');
+  if (start === -1) return null;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let index = start; index < text.length; index += 1) {
+    const character = text[index];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (character === '\\') {
+        escaped = true;
+      } else if (character === '"') {
+        inString = false;
+      }
+    } else if (character === '"') {
+      inString = true;
+    } else if (character === '{') {
+      depth += 1;
+    } else if (character === '}') {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, index + 1);
+    }
   }
 
+  return null;
+}
+
+/**
+ * Extract a JSON object from Gemini text output.
+ * Accepts plain JSON, ```json fenced blocks, generic ``` fences and
+ * surrounding prose/whitespace. Rejects anything that is not a JSON object.
+ */
+export function parseDiagnosticJson(rawText) {
+  if (typeof rawText !== 'string') {
+    throw new DiagnosticAIError(
+      'The AI service returned an empty or unsupported response. Please try again.',
+      'invalid_provider_response'
+    );
+  }
+
+  const text = rawText.replace(/^\uFEFF/, '').trim();
+  if (!text) {
+    throw new DiagnosticAIError(
+      'The AI service returned an empty response. Please try again.',
+      'empty_ai_response'
+    );
+  }
+  if (text.length > MAX_AI_RESPONSE_CHARS) {
+    throw new DiagnosticAIError(
+      'The AI service returned an unexpectedly large response. Please try again.',
+      'oversized_ai_response'
+    );
+  }
+
+  const directCandidates = [text, ...extractFencedJsonBlocks(text)];
+  let sawUnexpectedFormat = false;
+
+  for (const candidate of directCandidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (isPlainObject(parsed)) return parsed;
+      sawUnexpectedFormat = true;
+    } catch {
+      // Try the next candidate or the balanced-object extraction below.
+    }
+  }
+
+  for (const candidate of directCandidates) {
+    const objectCandidate = extractFirstBalancedJsonObject(candidate);
+    if (!objectCandidate || objectCandidate === candidate) continue;
+    try {
+      const parsed = JSON.parse(objectCandidate);
+      if (isPlainObject(parsed)) return parsed;
+      sawUnexpectedFormat = true;
+    } catch {
+      // Fall through to the controlled malformed-JSON error.
+    }
+  }
+
+  if (sawUnexpectedFormat) {
+    throw new DiagnosticAIError(
+      'The AI service returned an unexpected response format. Please try again.',
+      'unexpected_ai_format'
+    );
+  }
+
+  throw new DiagnosticAIError(
+    'The AI service returned malformed JSON. Please try again.',
+    'invalid_ai_json'
+  );
+}
+
+function normalizeStringArray(value, field, invalidFields) {
+  if (!Array.isArray(value)) {
+    invalidFields.push(field);
+    return [];
+  }
+  const strings = [];
+  for (const item of value) {
+    if (typeof item !== 'string' || !item.trim()) {
+      invalidFields.push(field);
+      return [];
+    }
+    strings.push(item.trim());
+  }
+  return strings;
+}
+
+/**
+ * Validate and normalize a parsed diagnostic object against the existing
+ * frontend/backend response contract. Missing or malformed fields are rejected
+ * instead of being filled in with fabricated values.
+ */
+export function validateDiagnosticResponse(data) {
+  if (!isPlainObject(data)) {
+    throw new DiagnosticAIError(
+      'The AI service returned an unexpected response format. Please try again.',
+      'unexpected_ai_format'
+    );
+  }
+
+  const invalidFields = [];
+
+  const summary = typeof data.summary === 'string' ? data.summary.trim() : '';
+  if (!summary) invalidFields.push('summary');
+
+  const possibleCauses = [];
+  if (!Array.isArray(data.possibleCauses)) {
+    invalidFields.push('possibleCauses');
+  } else {
+    for (const item of data.possibleCauses) {
+      if (!isPlainObject(item)) {
+        invalidFields.push('possibleCauses');
+        continue;
+      }
+      const title = typeof item.title === 'string' ? item.title.trim() : '';
+      if (
+        !title ||
+        typeof item.description !== 'string' ||
+        typeof item.probability !== 'number' ||
+        !Number.isFinite(item.probability)
+      ) {
+        invalidFields.push('possibleCauses');
+        continue;
+      }
+      possibleCauses.push({
+        title,
+        description: item.description.trim(),
+        probability: Math.min(1, Math.max(0, item.probability)),
+      });
+    }
+  }
+
+  const recommendedChecks = [];
+  if (!Array.isArray(data.recommendedChecks)) {
+    invalidFields.push('recommendedChecks');
+  } else {
+    for (const item of data.recommendedChecks) {
+      if (!isPlainObject(item)) {
+        invalidFields.push('recommendedChecks');
+        continue;
+      }
+      const title = typeof item.title === 'string' ? item.title.trim() : '';
+      const description =
+        typeof item.description === 'string' ? item.description.trim() : null;
+      let toolsRequired = [];
+      if (item.toolsRequired !== undefined) {
+        if (
+          !Array.isArray(item.toolsRequired) ||
+          item.toolsRequired.some(
+            (tool) => typeof tool !== 'string' || !tool.trim()
+          )
+        ) {
+          invalidFields.push('recommendedChecks');
+          continue;
+        }
+        toolsRequired = item.toolsRequired.map((tool) => tool.trim());
+      }
+      if (!title || description === null) {
+        invalidFields.push('recommendedChecks');
+        continue;
+      }
+      recommendedChecks.push({ title, description, toolsRequired });
+    }
+  }
+
+  const nextSteps = normalizeStringArray(data.nextSteps, 'nextSteps', invalidFields);
+  const safetyNotes = normalizeStringArray(data.safetyNotes, 'safetyNotes', invalidFields);
+
+  const confidenceValid =
+    typeof data.confidence === 'number' && Number.isFinite(data.confidence);
+  if (!confidenceValid) invalidFields.push('confidence');
+
+  const disclaimer =
+    typeof data.disclaimer === 'string' ? data.disclaimer.trim() : '';
+  if (!disclaimer) invalidFields.push('disclaimer');
+
+  if (invalidFields.length > 0) {
+    const fields = [...new Set(invalidFields)].join(', ');
+    throw new DiagnosticAIError(
+      `The AI service returned an incomplete diagnostic response (missing or invalid: ${fields}). Please try again.`,
+      'invalid_diagnostic_response'
+    );
+  }
+
+  return {
+    summary,
+    possibleCauses,
+    recommendedChecks,
+    nextSteps,
+    safetyNotes,
+    confidence: Math.min(1, Math.max(0, data.confidence)),
+    disclaimer,
+  };
+}
+
+export function extractGeminiResponseText(aiData) {
+  if (!isPlainObject(aiData)) {
+    throw new DiagnosticAIError(
+      'The AI service returned an unexpected response format. Please try again.',
+      'invalid_provider_response'
+    );
+  }
+
+  if (
+    isPlainObject(aiData.promptFeedback) &&
+    typeof aiData.promptFeedback.blockReason === 'string' &&
+    aiData.promptFeedback.blockReason
+  ) {
+    throw new DiagnosticAIError(
+      'The AI service could not produce a diagnostic response for this request. Please try again.',
+      'ai_response_blocked'
+    );
+  }
+
+  if (!Array.isArray(aiData.candidates) || aiData.candidates.length === 0) {
+    throw new DiagnosticAIError(
+      'The AI service returned an empty response. Please try again.',
+      'empty_ai_response'
+    );
+  }
+
+  const candidate = aiData.candidates[0];
+  if (!isPlainObject(candidate)) {
+    throw new DiagnosticAIError(
+      'The AI service returned an unexpected response format. Please try again.',
+      'invalid_provider_response'
+    );
+  }
+
+  const parts = candidate?.content?.parts;
+  if (!Array.isArray(parts) || parts.length === 0) {
+    throw new DiagnosticAIError(
+      'The AI service returned an empty response. Please try again.',
+      'empty_ai_response'
+    );
+  }
+
+  const text = parts
+    .map((part) => (isPlainObject(part) && typeof part.text === 'string' ? part.text : ''))
+    .join('')
+    .trim();
+
+  if (!text) {
+    throw new DiagnosticAIError(
+      'The AI service returned an empty response. Please try again.',
+      'empty_ai_response'
+    );
+  }
+
+  return text;
+}
+
+function buildDiagnosticPrompt(payload) {
   const vehicleId = payload?.vehicleId;
   const description = payload?.description || payload?.message;
   const symptoms = payload?.symptoms;
   const warningLights = payload?.warningLights;
   const timing = payload?.timing;
 
-  if (!description) {
-    throw httpError('Problem description is required.', 400);
-  }
-
-  const prompt = `
+  return `
     You are a professional automotive diagnostic assistant.
-    Analyze the following vehicle problem and provide a structured JSON response.
+    Analyze the following vehicle problem and provide a structured JSON response. Write all human-readable JSON values in clear, natural Ethiopian Amharic when the user's problem description is in Amharic. Keep JSON property names in English and keep standard automotive technical terms in English with Amharic explanations. Do not invent test results or claim live vehicle readings.
 
     Vehicle ID: ${vehicleId}
     Problem Description: ${description}
@@ -1106,7 +1446,7 @@ async function runDiagnostic(payload) {
     Warning Lights: ${warningLights?.join?.(', ') || warningLights || 'None'}
     Timing: ${timing}
 
-    Respond ONLY with a valid JSON object following this structure:
+    Respond ONLY with a single valid JSON object following this structure (no Markdown fences or extra text):
     {
       "summary": "Short overview of the issue",
       "possibleCauses": [
@@ -1121,26 +1461,69 @@ async function runDiagnostic(payload) {
       "disclaimer": "Safety disclaimer text"
     }
   `;
+}
 
-  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': geminiApiKey,
-    },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    }),
-  });
+export async function runDiagnostic(payload, options = {}) {
+  const apiKey = options.geminiApiKey ?? geminiApiKey;
+  const model = options.geminiModel ?? geminiModel;
+  const fetchImpl = options.fetchImpl ?? fetch;
 
-  if (!response.ok) {
-    const errorData = await response.json();
-    throw new Error(errorData?.error?.message || 'Failed to communicate with AI provider.');
+  if (!apiKey) {
+    throw httpError('AI diagnostics is not configured yet.', 500);
   }
 
-  const aiData = await response.json();
-  const content = aiData?.candidates?.[0]?.content?.parts?.[0]?.text;
-  return JSON.parse(content);
+  const description = payload?.description || payload?.message;
+  if (typeof description !== 'string' || !description.trim()) {
+    throw httpError('Problem description is required.', 400);
+  }
+
+  const prompt = buildDiagnosticPrompt(payload);
+  let response;
+  try {
+    response = await fetchImpl(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            responseSchema: DIAGNOSTIC_RESPONSE_SCHEMA,
+          },
+        }),
+      }
+    );
+  } catch {
+    throw new DiagnosticAIError(
+      'The diagnostic service is temporarily unavailable. Please try again.',
+      'ai_provider_unreachable'
+    );
+  }
+
+  if (!response || !response.ok) {
+    throw new DiagnosticAIError(
+      'The diagnostic service is temporarily unavailable. Please try again.',
+      'ai_provider_error'
+    );
+  }
+
+  let aiData;
+  try {
+    aiData = await response.json();
+  } catch {
+    throw new DiagnosticAIError(
+      'The AI service returned an unexpected response format. Please try again.',
+      'invalid_provider_response'
+    );
+  }
+
+  const content = extractGeminiResponseText(aiData);
+  const parsed = parseDiagnosticJson(content);
+  return validateDiagnosticResponse(parsed);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1182,8 +1565,8 @@ export default async (context) => {
   let actorProfile = null;
   try {
     actorProfile = await findProfile(account.userId);
-  } catch (err) {
-    error('Failed to load caller profile: ' + err.message);
+  } catch {
+    error('Failed to verify caller profile.');
     return res.json({ error: 'Failed to verify caller profile.' }, 500);
   }
 
@@ -1207,19 +1590,21 @@ export default async (context) => {
 
     // Proceed only if gemini API is configured
     if (!geminiApiKey) {
-      return res.json(
-        { error: 'AI diagnostics is not configured yet. Please add GEMINI_API_KEY to the function environment.' },
-        500
-      );
+      return res.json({ error: 'AI diagnostics is not configured yet.' }, 500);
     }
 
     try {
       const result = await runDiagnostic(payload);
       return res.json(result);
     } catch (err) {
-      const status = err?.statusCode || 500;
-      if (status >= 500) error(err?.message || 'Diagnostic failed.');
-      return res.json({ error: err?.message || 'An internal error occurred during analysis.' }, status);
+      const status = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+      const internalCode = typeof err?.code === 'string' ? err.code : 'diagnostic_internal_error';
+      if (status >= 500) error(`Diagnostic request failed (${internalCode}).`);
+      const safeMessage =
+        err instanceof DiagnosticAIError || (status >= 400 && status < 500)
+          ? err.message
+          : 'Diagnostic service unavailable. Please try again.';
+      return res.json({ error: safeMessage }, status);
     }
   }
 
@@ -1274,8 +1659,12 @@ export default async (context) => {
     const result = await runAdminAction(action, payload.payload || {}, actorProfile);
     return res.json({ success: true, data: result });
   } catch (err) {
-    const status = err?.statusCode || 500;
-    if (status >= 500) error(err?.message || 'Action failed.');
-    return res.json({ error: err?.message || 'Action failed.' }, status);
+    const status = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+    if (status >= 500) error('Action failed (internal error).');
+    const safeMessage =
+      status >= 400 && status < 500 && typeof err?.message === 'string' && err.message
+        ? err.message
+        : 'Action failed. Please try again.';
+    return res.json({ error: safeMessage }, status);
   }
 };

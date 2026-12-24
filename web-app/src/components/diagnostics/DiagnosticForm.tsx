@@ -41,6 +41,7 @@ export const DiagnosticForm: React.FC<DiagnosticFormProps> = ({ onSubmit, loadin
   const [symptoms, setSymptoms] = useState<string[]>([]);
   const [warningLights, setWarningLights] = useState<string[]>([]);
   const [timing, setTiming] = useState('Recently');
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const [isListening, setIsListening] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -134,14 +135,31 @@ export const DiagnosticForm: React.FC<DiagnosticFormProps> = ({ onSubmit, loadin
     e.preventDefault();
     const trimmedDescription = description.trim();
     if (!selectedVehicleId || trimmedDescription.length <= 5) return;
+    setSubmitError(null);
 
-    onSubmit({
-      vehicleId: selectedVehicleId,
-      description: trimmedDescription,
-      symptoms,
-      timing,
-      warningLights
-    });
+    // Catch rejected submissions so a failed analysis never becomes an
+    // unhandled promise rejection. The parent still renders its own error UI.
+    void Promise.resolve()
+      .then(() =>
+        onSubmit({
+          vehicleId: selectedVehicleId,
+          description: trimmedDescription,
+          symptoms,
+          timing,
+          warningLights
+        })
+      )
+      .catch((err: unknown) => {
+        const raw = err instanceof Error ? err.message.trim() : '';
+        const message =
+          raw &&
+          raw.length <= 300 &&
+          !/[\r\n]/.test(raw) &&
+          !/stack|eyJ|bearer\s|api[_-]?key|secret/i.test(raw)
+            ? raw
+            : 'Diagnostic analysis failed. Please try again.';
+        setSubmitError(message);
+      });
   };
 
   return (
@@ -281,6 +299,14 @@ export const DiagnosticForm: React.FC<DiagnosticFormProps> = ({ onSubmit, loadin
       </div>
 
       <div className="pt-12">
+        {submitError && (
+          <div
+            role="alert"
+            className="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700"
+          >
+            {submitError}
+          </div>
+        )}
         {!selectedVehicleId && (vehicles.length > 0 || description.trim().length > 0) && (
           <div className="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-2xl flex items-center gap-3">
             <AlertCircle className="w-5 h-5 text-amber-600" />

@@ -4,6 +4,21 @@ import { diagnosticsService } from '../services/database/diagnostics';
 import { useAuth } from '../contexts/AuthContext';
 import { DiagnosticRequest, DiagnosticResponse, DiagnosticSession } from '../types';
 
+function toFriendlyDiagnosticError(err: unknown): string {
+  if (err instanceof Error && err.message) {
+    const message = err.message.trim();
+    if (
+      message &&
+      message.length <= 300 &&
+      !/[\r\n]/.test(message) &&
+      !/stack|eyJ|bearer\s|api[_-]?key|secret/i.test(message)
+    ) {
+      return message;
+    }
+  }
+  return 'Diagnostic analysis failed. Please try again.';
+}
+
 export const useDiagnostics = () => {
   const { user, profile } = useAuth();
   const [sessions, setSessions] = useState<DiagnosticSession[]>([]);
@@ -24,8 +39,11 @@ export const useDiagnostics = () => {
     }
   }, [user]);
 
-  const analyzeSymptoms = async (request: DiagnosticRequest) => {
-    if (!user) return;
+  const analyzeSymptoms = async (request: DiagnosticRequest): Promise<DiagnosticSession | null> => {
+    if (!user) {
+      setError('Please sign in to run diagnostics.');
+      return null;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -46,9 +64,13 @@ export const useDiagnostics = () => {
 
       setCurrentSession(session);
       return session;
-    } catch (err: any) {
-      setError(err.message || 'Diagnostic analysis failed');
-      throw err;
+    } catch (err: unknown) {
+      const message = toFriendlyDiagnosticError(err);
+      setError(message);
+      // Return null instead of rethrowing so fire-and-forget form handlers do
+      // not produce an unhandled promise rejection. The error is rendered from
+      // state by the Diagnostics page and mechanic dashboard.
+      return null;
     } finally {
       setLoading(false);
     }

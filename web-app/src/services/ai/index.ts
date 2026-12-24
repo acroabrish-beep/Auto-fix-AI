@@ -4,9 +4,6 @@ import { DiagnosticRequest, DiagnosticResponse } from "../../types";
 
 const functions = new Functions(client);
 
-const friendlyErrorMessage = () =>
-  "Diagnostic service unavailable. Please try again.";
-
 export function toStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === "string");
@@ -44,39 +41,114 @@ function toRecommendedChecks(value: unknown): { title: string; description: stri
     .filter((item): item is { title: string; description: string; toolsRequired: string[] } => item != null);
 }
 
+const DIAGNOSTIC_DISCLAIMER_FALLBACK =
+  "Diagnostic disclaimer: AI-generated analysis is for informational purposes only.";
+const INVALID_DIAGNOSTIC_RESPONSE_MESSAGE =
+  "The diagnostic service returned an invalid response. Please try again.";
+
+function extractFirstBalancedJsonObject(text: string): string | null {
+  const start = text.indexOf("{");
+  if (start === -1) return null;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') {
+      inString = true;
+    } else if (ch === "{") {
+      depth += 1;
+    } else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+function extractJsonObject(reply: string): Record<string, unknown> | null {
+  const trimmed = reply.replace(/^\uFEFF/, "").trim();
+  if (!trimmed) return null;
+
+  const candidates = [trimmed];
+  const fencePattern = /```[a-zA-Z0-9_-]*[ \t]*\r?\n?([\s\S]*?)```/g;
+  let match: RegExpExecArray | null;
+  while ((match = fencePattern.exec(trimmed)) !== null) {
+    const block = match[1].trim();
+    if (block) candidates.push(block);
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Try the next candidate or the balanced-object extraction below.
+    }
+  }
+
+  for (const candidate of candidates) {
+    const objectCandidate = extractFirstBalancedJsonObject(candidate);
+    if (!objectCandidate || objectCandidate === candidate) continue;
+    try {
+      const parsed = JSON.parse(objectCandidate);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Fall through to the controlled error in analyzeSymptoms().
+    }
+  }
+
+  return null;
+}
+
+function normalizeDiagnosticObject(data: Record<string, unknown>): DiagnosticResponse | null {
+  if (typeof data.summary !== "string" || !data.summary.trim()) return null;
+  const confidence =
+    typeof data.confidence === "number" && Number.isFinite(data.confidence)
+      ? Math.min(1, Math.max(0, data.confidence))
+      : 0.5;
+  return {
+    summary: data.summary.trim(),
+    possibleCauses: toPossibleCauses(data.possibleCauses),
+    recommendedChecks: toRecommendedChecks(data.recommendedChecks),
+    nextSteps: toStringArray(data.nextSteps),
+    safetyNotes: toStringArray(data.safetyNotes),
+    confidence,
+    disclaimer:
+      typeof data.disclaimer === "string" && data.disclaimer.trim()
+        ? data.disclaimer.trim()
+        : DIAGNOSTIC_DISCLAIMER_FALLBACK,
+  };
+}
+
 function parseStructuredDiagnosis(reply: string): DiagnosticResponse | null {
-  const cleaned = reply.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
-  if (!cleaned.startsWith("{")) return null;
+  const data = extractJsonObject(reply);
+  return data ? normalizeDiagnosticObject(data) : null;
+}
+
+function toSafeServerErrorMessage(text: string): string | null {
   try {
-    const data = JSON.parse(cleaned);
-    if (!data || typeof data !== "object" || typeof data.summary !== "string") return null;
-    const confidence = typeof data.confidence === "number" ? Math.min(1, Math.max(0, data.confidence)) : 0.5;
-    return {
-      summary: data.summary.trim(),
-      possibleCauses: toPossibleCauses(data.possibleCauses),
-      recommendedChecks: toRecommendedChecks(data.recommendedChecks),
-      nextSteps: toStringArray(data.nextSteps),
-      safetyNotes: toStringArray(data.safetyNotes),
-      confidence,
-      disclaimer: typeof data.disclaimer === "string" && data.disclaimer.trim() ? data.disclaimer.trim() : "Diagnostic disclaimer: AI-generated analysis is for informational purposes only.",
-    };
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const message = (parsed as Record<string, unknown>).error;
+    if (typeof message !== "string") return null;
+    const trimmed = message.trim();
+    if (!trimmed || trimmed.length > 300 || /[\r\n]/.test(trimmed)) return null;
+    if (/stack|eyJ|bearer\s|api[_-]?key|secret/i.test(trimmed)) return null;
+    return trimmed;
   } catch {
     return null;
   }
-}
-
-function toDiagnosticResponse(reply: string): DiagnosticResponse {
-  const structured = parseStructuredDiagnosis(reply);
-  if (structured) return structured;
-  return {
-    summary: reply,
-    possibleCauses: [],
-    recommendedChecks: [],
-    nextSteps: [],
-    safetyNotes: [],
-    confidence: 0.5,
-    disclaimer: "Diagnostic disclaimer: AI-generated analysis is for informational purposes only.",
-  };
 }
 
 const MAX_DIAGNOSTIC_PAYLOAD_SIZE = 10 * 1024; // 10KB
@@ -118,7 +190,7 @@ function validateDiagnosticRequest(request: DiagnosticRequest): { valid: boolean
 function classifyExecutionError(error: any, statusCode?: number): { message: string; status: number } {
   const rawMessage = error?.message || (typeof error === 'string' ? error : '');
   const code = error?.code ?? error?.status ?? statusCode ?? 0;
-  console.error('[diagnostics] execution error', { code, status: statusCode, message: rawMessage });
+  console.error('[diagnostics] execution error', { code, status: statusCode });
 
   const msg = rawMessage.toLowerCase();
   if (code === 401 || /unauthorized|authentication required|not allowed/.test(msg)) {
@@ -164,32 +236,42 @@ export const diagnosticService = {
         throw new Error(message);
       }
 
-      const reply = execution.responseBody ? execution.responseBody : "";
-      const statusCode = execution.responseStatusCode ?? 0;
-      if (execution.status === 'failed' || (statusCode > 0 && statusCode >= 400)) {
+      const reply = typeof execution?.responseBody === "string" ? execution.responseBody : "";
+      const statusCode = execution?.responseStatusCode ?? 0;
+      if (execution?.status === 'failed' || (statusCode > 0 && statusCode >= 400)) {
+        const serverMessage = toSafeServerErrorMessage(reply);
+        if (serverMessage) throw new Error(serverMessage);
         const { message } = classifyExecutionError(new Error(''), statusCode);
         throw new Error(message);
       }
+
+      const structured = parseStructuredDiagnosis(reply);
+      if (structured) return structured;
+
+      let envelope: unknown = null;
       try {
-        const parsed = JSON.parse(reply);
-        if (parsed && typeof parsed === "object" && typeof parsed.summary === "string") {
-          return {
-            summary: parsed.summary,
-            possibleCauses: toPossibleCauses(parsed.possibleCauses),
-            recommendedChecks: toRecommendedChecks(parsed.recommendedChecks),
-            nextSteps: toStringArray(parsed.nextSteps),
-            safetyNotes: toStringArray(parsed.safetyNotes),
-            confidence: typeof parsed.confidence === "number" ? Math.min(1, Math.max(0, parsed.confidence)) : 0.5,
-            disclaimer: typeof parsed.disclaimer === "string" && parsed.disclaimer.trim() ? parsed.disclaimer.trim() : friendlyErrorMessage(),
-          };
+        envelope = JSON.parse(reply);
+      } catch {
+        envelope = null;
+      }
+      if (envelope && typeof envelope === "object" && !Array.isArray(envelope)) {
+        const record = envelope as Record<string, unknown>;
+        if (typeof record.reply === "string") {
+          const nested = parseStructuredDiagnosis(record.reply);
+          if (nested) return nested;
         }
-        if (parsed && typeof parsed === "object" && typeof parsed.reply === "string") {
-          return toDiagnosticResponse(parsed.reply);
+        if (typeof record.error === "string") {
+          const safeMessage = toSafeServerErrorMessage(reply);
+          if (safeMessage) throw new Error(safeMessage);
         }
-      } catch { /* Not JSON — treat as chat-style reply. */ }
-      return toDiagnosticResponse(reply);
+      }
+
+      throw new Error(INVALID_DIAGNOSTIC_RESPONSE_MESSAGE);
     } catch (error) {
-      console.error("[diagnostics] AI service error:", error);
+      console.error(
+        '[diagnostics] AI service error:',
+        error instanceof Error ? error.message : 'unknown error'
+      );
       throw error instanceof Error ? error : new Error('Something went wrong. Please try again later.');
     }
   },
