@@ -11,6 +11,7 @@ import {
 } from './corollaData';
 import { filterCorollaCircuits, type CorollaCircuitId } from './corollaElectrical';
 import { filterCorollaTrainingTasks } from './corollaTrainingTasks';
+import { COROLLA_ENGINE_FUNDAMENTALS } from './corollaEngineFundamentals';
 import { COROLLA_TRANSLATIONS, type CorollaLang } from './corollaTranslations';
 import { CorollaWorkshopScene } from './CorollaWorkshopScene';
 
@@ -232,6 +233,25 @@ export const CorollaWorkshopPage: React.FC = () => {
               </p>
               <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
                 {t.diagnosticsExcluded}
+              </div>
+              <div className="mt-4 space-y-3">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-blue-300">
+                  Phase 2.1 — {lang === 'am' ? 'የ 1ZZ-FE ሞተር መሠረታዊ እውቀት' : '1ZZ-FE Engine Fundamentals'}
+                </h3>
+                {COROLLA_ENGINE_FUNDAMENTALS.map((topic) => (
+                  <div key={topic.id} className="rounded-lg border border-slate-800 bg-slate-950/70 p-3 text-xs">
+                    <div className="font-semibold text-white">{lang === 'am' ? topic.titleAm : topic.titleEn}</div>
+                    <p className="mt-1 text-slate-300">{lang === 'am' ? topic.summaryAm : topic.summaryEn}</p>
+                    <ul className="mt-2 list-disc space-y-0.5 pl-4 text-slate-300">
+                      {(lang === 'am' ? topic.keyFactsAm : topic.keyFactsEn).map((fact, i) => (
+                        <li key={i}>{fact}</li>
+                      ))}
+                    </ul>
+                    <div className="mt-2 text-[11px] text-blue-300">
+                      {t.sourceRefLabel}: {topic.sourceRef}
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           )}
