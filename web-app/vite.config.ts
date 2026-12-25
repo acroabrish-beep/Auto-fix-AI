@@ -16,4 +16,17 @@ export default defineConfig({
       '/api': 'http://localhost:8787',
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          // Keep one shared Three.js core chunk across workshop/campus scenes,
+          // while leaving optional examples (e.g., RectAreaLight data) lazy.
+          if (id.replace(/\\/g, '/').endsWith('/node_modules/three/build/three.module.js')) {
+            return 'three-core';
+          }
+        },
+      },
+    },
+  },
 })

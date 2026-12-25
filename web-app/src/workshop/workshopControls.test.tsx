@@ -37,6 +37,7 @@ vi.mock('./WorkshopScene', async () => {
       cameraView?: string;
       labelMode?: string;
       labelSystem?: string;
+      openHood?: boolean;
     }) =>
       React.createElement('div', {
         'data-testid': 'mock-scene',
@@ -48,6 +49,7 @@ vi.mock('./WorkshopScene', async () => {
         'data-view': props.cameraView ?? '',
         'data-label-mode': props.labelMode ?? '',
         'data-label-system': props.labelSystem ?? '',
+        'data-open-hood': String(props.openHood ?? true),
       }),
   };
 });
@@ -223,6 +225,17 @@ describe('3D scene controls UI', () => {
     expect(screen.getByTestId('mock-scene').getAttribute('data-label-mode')).toBe('hidden');
   });
 
+  it('wires hood open/close state so engine labels stay hood-gated', async () => {
+    renderPage();
+    await screen.findByTestId('mock-scene');
+    const scene = screen.getByTestId('mock-scene');
+    expect(scene.getAttribute('data-open-hood')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Close hood' }));
+    expect(scene.getAttribute('data-open-hood')).toBe('false');
+    fireEvent.click(screen.getByRole('button', { name: 'Open hood' }));
+    expect(scene.getAttribute('data-open-hood')).toBe('true');
+  });
+
   it('shows the simulated charging gauge and an explicit training-data notice', async () => {
     renderPage();
     await screen.findByTestId('mock-scene');
@@ -238,7 +251,7 @@ describe('3D scene controls UI', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByTestId('workshop-fallback')).toBeTruthy();
-    expect(screen.getByTestId('fallback-lab')).toBeTruthy();
+    expect(await screen.findByTestId('fallback-lab')).toBeTruthy();
     expect(screen.getByTestId('simulated-notice').textContent).toMatch(/SIMULATED/);
   });
 

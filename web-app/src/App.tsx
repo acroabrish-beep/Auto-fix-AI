@@ -14,50 +14,97 @@ import { DiagnosticPreview } from './sections/DiagnosticPreview';
 import { Impact } from './sections/Impact';
 import { CTA } from './sections/CTA';
 
-// Auth Pages
-import { Login } from './pages/auth/Login';
-import { Register } from './pages/auth/Register';
-import { ForgotPassword } from './pages/auth/ForgotPassword';
-import { Dashboard } from './pages/Dashboard';
-import { Learning } from './pages/Learning';
-import { LearningModule } from './pages/LearningModule';
-import { VirtualLab } from './pages/VirtualLab';
-import { LabEngine } from './pages/LabEngine';
-import { Diagnostics } from './pages/Diagnostics';
-import { DiagnosticHistory } from './pages/DiagnosticHistory';
-import { Vehicles } from './pages/Vehicles';
-import { VehicleDetails } from './pages/VehicleDetails';
-import { AddVehicle } from './pages/vehicles/AddVehicle';
-import { Settings } from './pages/Settings';
-import { Repairs } from './pages/Repairs';
-import { RepairDetail } from './pages/RepairDetail';
-import { Search } from './pages/Search';
-import { GlobalDashboard } from './pages/admin/GlobalDashboard';
-import { SchoolDashboard } from './pages/school-admin/SchoolDashboard';
-import { DepartmentAdminDashboard } from './pages/department-admin/DepartmentAdminDashboard';
-import { InstructorDashboard } from './pages/instructor/InstructorDashboard';
-import { StudentDashboard } from './pages/student/StudentDashboard';
-import { GarageDashboard } from './pages/garage-admin/GarageDashboard';
-import { MechanicDashboard } from './pages/mechanic/MechanicDashboard';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 
+// Route-level code splitting keeps the landing page payload small; each page is
+// fetched only when its route is visited.
+const Login = React.lazy(() => import('./pages/auth/Login').then((m) => ({ default: m.Login })));
+const Register = React.lazy(() => import('./pages/auth/Register').then((m) => ({ default: m.Register })));
+const ForgotPassword = React.lazy(() =>
+  import('./pages/auth/ForgotPassword').then((m) => ({ default: m.ForgotPassword })),
+);
+const Dashboard = React.lazy(() =>
+  import('./pages/Dashboard').then((m) => ({ default: m.Dashboard })),
+);
+const Learning = React.lazy(() =>
+  import('./pages/Learning').then((m) => ({ default: m.Learning })),
+);
+const LearningModule = React.lazy(() =>
+  import('./pages/LearningModule').then((m) => ({ default: m.LearningModule })),
+);
+const VirtualLab = React.lazy(() =>
+  import('./pages/VirtualLab').then((m) => ({ default: m.VirtualLab })),
+);
+const LabEngine = React.lazy(() =>
+  import('./pages/LabEngine').then((m) => ({ default: m.LabEngine })),
+);
+const Diagnostics = React.lazy(() =>
+  import('./pages/Diagnostics').then((m) => ({ default: m.Diagnostics })),
+);
+const DiagnosticHistory = React.lazy(() =>
+  import('./pages/DiagnosticHistory').then((m) => ({ default: m.DiagnosticHistory })),
+);
+const Vehicles = React.lazy(() =>
+  import('./pages/Vehicles').then((m) => ({ default: m.Vehicles })),
+);
+const VehicleDetails = React.lazy(() =>
+  import('./pages/VehicleDetails').then((m) => ({ default: m.VehicleDetails })),
+);
+const AddVehicle = React.lazy(() =>
+  import('./pages/vehicles/AddVehicle').then((m) => ({ default: m.AddVehicle })),
+);
+const Settings = React.lazy(() =>
+  import('./pages/Settings').then((m) => ({ default: m.Settings })),
+);
+const Repairs = React.lazy(() =>
+  import('./pages/Repairs').then((m) => ({ default: m.Repairs })),
+);
+const RepairDetail = React.lazy(() =>
+  import('./pages/RepairDetail').then((m) => ({ default: m.RepairDetail })),
+);
+const Search = React.lazy(() => import('./pages/Search').then((m) => ({ default: m.Search })));
+const GlobalDashboard = React.lazy(() =>
+  import('./pages/admin/GlobalDashboard').then((m) => ({ default: m.GlobalDashboard })),
+);
+const SchoolDashboard = React.lazy(() =>
+  import('./pages/school-admin/SchoolDashboard').then((m) => ({ default: m.SchoolDashboard })),
+);
+const DepartmentAdminDashboard = React.lazy(() =>
+  import('./pages/department-admin/DepartmentAdminDashboard').then((m) => ({
+    default: m.DepartmentAdminDashboard,
+  })),
+);
+const InstructorDashboard = React.lazy(() =>
+  import('./pages/instructor/InstructorDashboard').then((m) => ({
+    default: m.InstructorDashboard,
+  })),
+);
+const StudentDashboard = React.lazy(() =>
+  import('./pages/student/StudentDashboard').then((m) => ({ default: m.StudentDashboard })),
+);
+const GarageDashboard = React.lazy(() =>
+  import('./pages/garage-admin/GarageDashboard').then((m) => ({ default: m.GarageDashboard })),
+);
+const MechanicDashboard = React.lazy(() =>
+  import('./pages/mechanic/MechanicDashboard').then((m) => ({ default: m.MechanicDashboard })),
+);
+
 const WorkshopPage = React.lazy(() => import('./workshop/WorkshopPage'));
+const CorollaWorkshopPage = React.lazy(() => import('./workshop/corolla/CorollaWorkshopPage'));
 const CampusDashboard = React.lazy(() => import('./pages/campus/CampusDashboard'));
 const CampusTutor = React.lazy(() => import('./pages/campus/CampusTutor'));
 const CampusWorkshop = React.lazy(() => import('./pages/campus/CampusWorkshop'));
 
-function CampusRoute({ children }: { children: React.ReactNode }) {
+function RouteFallback() {
   return (
-    <React.Suspense
-      fallback={
-        <div className="flex min-h-screen items-center justify-center bg-[#070c14] text-sm text-slate-300">
-          Loading AutoFix Campus…
-        </div>
-      }
-    >
-      {children}
-    </React.Suspense>
+    <div className="flex min-h-screen items-center justify-center bg-[#070c14] text-sm text-slate-300">
+      Loading AutoFix AI…
+    </div>
   );
+}
+
+function CampusRoute({ children }: { children: React.ReactNode }) {
+  return <React.Suspense fallback={<RouteFallback />}>{children}</React.Suspense>;
 }
 
 const LandingPage = () => {
@@ -115,6 +162,7 @@ const LandingPage = () => {
 function App() {
   return (
     <Router>
+      <React.Suspense fallback={<RouteFallback />}>
       <Routes>
         <Route path="/" element={<LandingPage />} />
         <Route path="/login" element={<Login />} />
@@ -175,6 +223,23 @@ function App() {
                 }
               >
                 <WorkshopPage />
+              </React.Suspense>
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/workshop/corolla"
+          element={
+            <ProtectedRoute>
+              <React.Suspense
+                fallback={
+                  <div className="flex min-h-screen items-center justify-center bg-[#070d14] text-sm text-slate-300">
+                    Loading Corolla 3D workshop…
+                  </div>
+                }
+              >
+                <CorollaWorkshopPage />
               </React.Suspense>
             </ProtectedRoute>
           }
@@ -343,6 +408,7 @@ function App() {
         {/* Fallback */}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </React.Suspense>
     </Router>
   );
 }

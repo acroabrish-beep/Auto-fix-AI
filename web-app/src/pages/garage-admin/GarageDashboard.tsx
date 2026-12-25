@@ -2,8 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { profilesService } from '../../services/database/profiles';
-import { databaseService, COLLECTIONS, Query } from '../../services/database';
-import { UserProfile, ServiceRequest } from '../../types';
+import {
+  serviceRequestsApi,
+  type AssignableMechanic,
+  type ServiceRequestCustomer,
+  type ServiceRequestItem,
+  type ServiceRequestVehicle,
+} from '../../services/api/serviceRequests';
 import {
   Wrench,
   Users,
@@ -27,8 +32,8 @@ interface Counts {
 }
 
 interface RequestDetails {
-  vehicle: any | null;
-  owner: UserProfile | null;
+  vehicle: ServiceRequestVehicle | null;
+  owner: ServiceRequestCustomer | null;
 }
 
 export const GarageDashboard: React.FC = () => {
@@ -39,8 +44,8 @@ export const GarageDashboard: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<GarageTab>('overview');
   const [counts, setCounts] = useState<Counts>({ mechanics: 0, pendingRequests: 0 });
-  const [mechanics, setMechanics] = useState<UserProfile[]>([]);
-  const [requests, setRequests] = useState<ServiceRequest[]>([]);
+  const [mechanics, setMechanics] = useState<AssignableMechanic[]>([]);
+  const [requests, setRequests] = useState<ServiceRequestItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -55,7 +60,7 @@ export const GarageDashboard: React.FC = () => {
     specialization: '',
   });
 
-  const [selectedRequest, setSelectedRequest] = useState<ServiceRequest | null>(null);
+  const [selectedRequest, setSelectedRequest] = useState<ServiceRequestItem | null>(null);
   const [requestDetails, setRequestDetails] = useState<RequestDetails>({
     vehicle: null,
     owner: null,
@@ -65,45 +70,28 @@ export const GarageDashboard: React.FC = () => {
   const [savingNote, setSavingNote] = useState(false);
 
   const loadCounts = async () => {
-    if (!garageId) return;
-
-    const [mechanicCount, pendingCount] = await Promise.all([
-      databaseService.countDocuments(COLLECTIONS.PROFILES, [
-        Query.equal('garageId', garageId),
-        Query.equal('role', 'mechanic'),
-      ]),
-      databaseService.countDocuments(COLLECTIONS.SERVICE_REQUESTS, [
-        Query.equal('garageId', garageId),
-        Query.equal('status', 'pending'),
-      ]),
+    const [mechanicList, requestList] = await Promise.all([
+      serviceRequestsApi.listAssignableMechanics(),
+      serviceRequestsApi.listMine(),
     ]);
 
-    setCounts({ mechanics: mechanicCount, pendingRequests: pendingCount });
+    setCounts({
+      mechanics: mechanicList.length,
+      pendingRequests: requestList.filter((request) => request.status === 'pending').length,
+    });
   };
 
   const loadMechanics = async () => {
-    if (!garageId) return;
-    const result = await databaseService.listDocuments<UserProfile>(COLLECTIONS.PROFILES, [
-      Query.equal('garageId', garageId),
-      Query.equal('role', 'mechanic'),
-    ]);
+    const result = await serviceRequestsApi.listAssignableMechanics();
     setMechanics(result);
   };
 
   const loadRequests = async () => {
-    if (!garageId) return;
-    const result = await databaseService.listDocuments<ServiceRequest>(COLLECTIONS.SERVICE_REQUESTS, [
-      Query.equal('garageId', garageId),
-    ]);
+    const result = await serviceRequestsApi.listMine();
     setRequests(result);
   };
 
   const loadData = async () => {
-    if (!garageId) {
-      setLoading(false);
-      return;
-    }
-
     setLoading(true);
     setError(null);
 
@@ -163,10 +151,11 @@ export const GarageDashboard: React.FC = () => {
     }
   };
 
-  const handleRequestStatus = async (request: ServiceRequest, status: string) => {
+  const handleRequestStatus = async (request: ServiceRequestItem, status: string) => {
     setActionId(request.$id);
+    setError(null);
     try {
-      await databaseService.updateDocument(COLLECTIONS.SERVICE_REQUESTS, request.$id, { status });
+      await serviceRequestsApi.updateStatus(request.$id, { status });
       await loadRequests();
       await loadCounts();
     } catch (err) {
@@ -176,14 +165,13 @@ export const GarageDashboard: React.FC = () => {
     }
   };
 
-  const handleAssignMechanic = async (request: ServiceRequest, mechanicUserId: string) => {
+  const handleAssignMechanic = async (request: ServiceRequestItem, mechanicUserId: string) => {
     setActionId(request.$id);
+    setError(null);
     try {
-      await databaseService.updateDocument(COLLECTIONS.SERVICE_REQUESTS, request.$id, {
-        assignedMechanicId: mechanicUserId || null,
-        status: mechanicUserId ? 'in_progress' : 'pending',
-      });
+      await serviceRequestsApi.assignMechanic(request.$id, mechanicUserId || null);
       await loadRequests();
+      await loadCounts();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to assign mechanic.');
     } finally {
@@ -191,15 +179,16 @@ export const GarageDashboard: React.FC = () => {
     }
   };
 
-  const handleCompleteJob = async (request: ServiceRequest) => {
+  const handleCompleteJob = async (request: ServiceRequestItem) => {
     const cost = window.prompt('Enter final cost (e.g. 150.00)');
     if (cost === null) return;
 
     setActionId(request.$id);
+    setError(null);
     try {
-      await databaseService.updateDocument(COLLECTIONS.SERVICE_REQUESTS, request.$id, {
+      await serviceRequestsApi.updateStatus(request.$id, {
         status: 'completed',
-        finalCost: cost,
+        finalCost: cost.trim() || undefined,
       });
       await loadRequests();
       await loadCounts();
@@ -210,22 +199,16 @@ export const GarageDashboard: React.FC = () => {
     }
   };
 
-  const openRequestDetails = async (request: ServiceRequest) => {
+  const openRequestDetails = async (request: ServiceRequestItem) => {
     setSelectedRequest(request);
     setRequestDetails({ vehicle: null, owner: null });
     setDetailsLoading(true);
     setNoteDraft('');
 
     try {
-      const vehicle = await databaseService.getDocument<any>(COLLECTIONS.VEHICLES, request.vehicleId);
-      let owner: UserProfile | null = null;
-      if (vehicle?.userId) {
-        const profiles = await databaseService.listDocuments<UserProfile>(COLLECTIONS.PROFILES, [
-          Query.equal('userId', vehicle.userId),
-        ]);
-        owner = profiles[0] || null;
-      }
-      setRequestDetails({ vehicle, owner });
+      const detail = await serviceRequestsApi.get(request.$id);
+      setRequestDetails({ vehicle: detail.vehicle, owner: detail.customer });
+      setSelectedRequest(detail.request);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load request details.');
     } finally {
@@ -233,22 +216,13 @@ export const GarageDashboard: React.FC = () => {
     }
   };
 
-  const handleAddNote = async (request: ServiceRequest) => {
+  const handleAddNote = async (request: ServiceRequestItem) => {
     if (!noteDraft.trim()) return;
 
     setSavingNote(true);
+    setError(null);
     try {
-      const author = profile?.fullName || user?.email || 'Garage Admin';
-      const timestamp = new Date().toLocaleString();
-      const updatedNotes = request.notes
-        ? `${request.notes}\n[${timestamp}] ${author}: ${noteDraft.trim()}`
-        : `[${timestamp}] ${author}: ${noteDraft.trim()}`;
-
-      await databaseService.updateDocument(COLLECTIONS.SERVICE_REQUESTS, request.$id, {
-        notes: updatedNotes,
-      });
-
-      const updatedRequest = { ...request, notes: updatedNotes };
+      const updatedRequest = await serviceRequestsApi.addNote(request.$id, noteDraft.trim());
       setSelectedRequest(updatedRequest);
       setRequests((prev) =>
         prev.map((item) => (item.$id === request.$id ? updatedRequest : item))
@@ -273,7 +247,7 @@ export const GarageDashboard: React.FC = () => {
   const mechanicName = (mechanicId?: string) =>
     mechanics.find((mechanic) => mechanic.userId === mechanicId)?.fullName || mechanicId || 'Unassigned';
 
-  const timelineSteps = (request: ServiceRequest) => [
+  const timelineSteps = (request: ServiceRequestItem) => [
     { label: 'Requested', complete: true },
     { label: 'Mechanic Assigned', complete: Boolean(request.assignedMechanicId) },
     { label: 'In Progress', complete: request.status === 'in_progress' || request.status === 'completed' },
@@ -465,7 +439,7 @@ export const GarageDashboard: React.FC = () => {
                             </tr>
                           ) : (
                             mechanics.map((mechanic) => (
-                              <tr key={mechanic.$id} className="hover:bg-slate-800/40">
+                              <tr key={mechanic.userId} className="hover:bg-slate-800/40">
                                 <td className="px-6 py-4 font-medium">{mechanic.fullName}</td>
                                 <td className="px-6 py-4 text-slate-400">{mechanic.email}</td>
                                 <td className="px-6 py-4 text-slate-400">{mechanic.phone || '—'}</td>
@@ -525,7 +499,7 @@ export const GarageDashboard: React.FC = () => {
                                   >
                                     <option value="">Unassigned</option>
                                     {mechanics.map((mechanic) => (
-                                      <option key={mechanic.$id} value={mechanic.userId}>
+                                      <option key={mechanic.userId} value={mechanic.userId}>
                                         {mechanic.fullName}
                                       </option>
                                     ))}

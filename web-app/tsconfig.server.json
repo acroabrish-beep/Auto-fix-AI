@@ -13,5 +13,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["server.ts", "server.test.ts", "api-server.ts", "api/**/*.ts"]
+  "include": ["server.ts", "server.test.ts", "api-server.ts", "api/**/*.ts", "server/**/*.ts"]
 }

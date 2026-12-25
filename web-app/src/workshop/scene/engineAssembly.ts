@@ -235,6 +235,7 @@ export function buildEngineAssembly(deps: EngineAssemblyDeps): EngineAssemblyHan
   const injectorMists: THREE.Mesh[] = [];
   for (let i = 0; i < 4; i += 1) {
     const spark = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 6), flameBlueMat.clone());
+    spark.userData.ignoreLabelOcclusion = true;
     materials.push(spark.material as THREE.Material);
     spark.position.set(1.22, 0.865, CYL_Z[i]);
     car.add(spark);
@@ -243,11 +244,13 @@ export function buildEngineAssembly(deps: EngineAssemblyDeps): EngineAssemblyHan
     const glowMat = flameOrangeMat.clone();
     materials.push(glowMat);
     const glow = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 12, 1, true), glowMat);
+    glow.userData.ignoreLabelOcclusion = true;
     glow.position.set(1.22, 0.74, CYL_Z[i]);
     car.add(glow);
     combustionGlows.push(glow);
 
     const mist = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.045, 8, 1, true), injectorMistMat);
+    mist.userData.ignoreLabelOcclusion = true;
     mist.position.set(1.22, 0.86, CYL_Z[i] + (i % 2 === 0 ? 0.03 : -0.03));
     mist.rotation.x = Math.PI;
     car.add(mist);
@@ -315,6 +318,7 @@ export function buildEngineAssembly(deps: EngineAssemblyDeps): EngineAssemblyHan
     car.add(injector);
   }
   const fuelPulse = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), injectorMistMat.clone());
+  fuelPulse.userData.ignoreLabelOcclusion = true;
   materials.push(fuelPulse.material as THREE.Material);
   fuelPulse.position.set(1.24, 0.955, 0.1);
   fuelPulse.visible = false;
@@ -373,6 +377,7 @@ export function buildEngineAssembly(deps: EngineAssemblyDeps): EngineAssemblyHan
   const beadMaterial = new THREE.MeshBasicMaterial({ toneMapped: false, transparent: true, opacity: 0.9 });
   materials.push(beadMaterial);
   const coolantBeads = new THREE.InstancedMesh(beadGeometry, beadMaterial, BEAD_COUNT);
+  coolantBeads.userData.ignoreLabelOcclusion = true;
   coolantBeads.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   coolantBeads.frustumCulled = false;
   for (let i = 0; i < BEAD_COUNT; i += 1) coolantBeads.setColorAt(i, new THREE.Color(0x60a5fa));
@@ -391,12 +396,14 @@ export function buildEngineAssembly(deps: EngineAssemblyDeps): EngineAssemblyHan
     new THREE.Vector3(1.24, 0.12, 0.06),
   ]);
   const oilStream = new THREE.Mesh(new THREE.TubeGeometry(drainCurve, 12, 0.009, 6, false), oilStreamMat);
+  oilStream.userData.ignoreLabelOcclusion = true;
   oilStream.visible = false;
   car.add(oilStream);
   const drainPan = rbox(0.52, 0.09, 0.36, 0.04, mat(0x0f172a, 0.25, 0.62));
   drainPan.position.set(1.24, 0.075, 0.05);
   car.add(drainPan);
   const drainPanPool = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.012, 0.28), oilStreamMat);
+  drainPanPool.userData.ignoreLabelOcclusion = true;
   drainPanPool.position.set(1.24, 0.114, 0.05);
   drainPanPool.visible = false;
   car.add(drainPanPool);

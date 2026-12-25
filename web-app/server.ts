@@ -21,6 +21,9 @@ import '@napi-rs/canvas';
 import { PDFParse } from 'pdf-parse';
 import { answerRagQuery, type RagDocument } from './src/core/rag.js';
 import { parsePagesFromText } from './src/core/pageText.js';
+import { PlatformError, type PlatformServices } from './server/platform/model.js';
+import { createPlatformRouter } from './server/platform/routes.js';
+import { createPlatformFromEnv } from './server/platform/appwritePlatform.js';
 
 export { parsePagesFromText as splitTextPages };
 
@@ -378,10 +381,20 @@ function readRagRequest(body: unknown): {
   };
 }
 
-export function createApp(): express.Express {
+export interface CreateAppOptions {
+  /** Optional injected Platform services (used by automated tests). */
+  platform?: PlatformServices | null;
+}
+
+export function createApp(options: CreateAppOptions = {}): express.Express {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '8mb' }));
+
+  // Phase 1A Platform API: server-enforced tenant authorization for service requests.
+  const platform =
+    options.platform !== undefined ? options.platform : createPlatformFromEnv();
+  app.use('/api/v1', createPlatformRouter(platform));
 
   app.get('/api/campus/health', (_request, response) => {
     response.json({ ok: true, quizSuggestionConfigured: Boolean(process.env.GEMINI_API_KEY), model: GEMINI_MODEL });
@@ -426,6 +439,10 @@ export function createApp(): express.Express {
   }
 
   app.use((error: unknown, _request: Request, response: Response, _next: NextFunction) => {
+    if (error instanceof PlatformError) {
+      response.status(error.status).json({ error: error.message });
+      return;
+    }
     if (error instanceof multer.MulterError) {
       const status = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
       response.status(status).json({ error: error.code === 'LIMIT_FILE_SIZE' ? 'File is larger than 20 MB.' : `Upload failed: ${error.code}` });

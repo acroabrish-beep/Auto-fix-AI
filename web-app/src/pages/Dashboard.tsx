@@ -4,8 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { useAuth } from '../contexts/AuthContext';
 import { vehiclesService } from '../services/database/vehicles';
 import { diagnosticsService } from '../services/database/diagnostics';
-import { databaseService, COLLECTIONS, Query } from '../services/database';
-import { Permission, Role } from 'appwrite';
+import { databaseService, COLLECTIONS } from '../services/database';
+import { serviceRequestsApi } from '../services/api/serviceRequests';
 import { serviceHistoryService } from '../services/database/serviceHistory';
 import { learningService } from '../services/database/learning';
 import { chatService } from '../services/database/chat';
@@ -220,19 +220,14 @@ export const Dashboard = () => {
     setRequestSubmitting(true);
     setRequestError(null);
     try {
-      await databaseService.createDocument(
-        COLLECTIONS.SERVICE_REQUESTS,
-        {
-          title: 'Mechanic Request',
-          description: `Urgency: ${requestUrgency}. ${requestDescription.trim()}`,
-          vehicleId: selectedVehicleId,
-          garageId: selectedGarageId || '',
-          status: 'pending',
-          createdAt: new Date().toISOString(),
-        },
-        [Permission.read(Role.users()), Permission.update(Role.users())]
-      );
+      await serviceRequestsApi.create({
+        vehicleId: selectedVehicleId,
+        garageId: selectedGarageId,
+        description: requestDescription.trim(),
+        urgency: requestUrgency as 'low' | 'medium' | 'high',
+      });
 
+      setRequestDescription('');
       setRequestModalOpen(false);
     } catch (err) {
       setRequestError(err instanceof Error ? err.message : 'Failed to create service request.');
