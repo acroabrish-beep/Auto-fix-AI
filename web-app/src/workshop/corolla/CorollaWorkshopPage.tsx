@@ -12,6 +12,8 @@ import {
 import { filterCorollaCircuits, type CorollaCircuitId } from './corollaElectrical';
 import { filterCorollaTrainingTasks } from './corollaTrainingTasks';
 import { COROLLA_ENGINE_FUNDAMENTALS } from './corollaEngineFundamentals';
+import { COROLLA_COOLING_LUBRICATION } from './corollaCoolingLubrication';
+import { COROLLA_FUEL_IGNITION } from './corollaFuelIgnition';
 import { COROLLA_TRANSLATIONS, type CorollaLang } from './corollaTranslations';
 import { CorollaWorkshopScene } from './CorollaWorkshopScene';
 
@@ -248,6 +250,40 @@ export const CorollaWorkshopPage: React.FC = () => {
                       ))}
                     </ul>
                     <div className="mt-2 text-[11px] text-blue-300">
+                      {t.sourceRefLabel}: {topic.sourceRef}
+                    </div>
+                  </div>
+                ))}
+                <h3 className="pt-2 text-xs font-semibold uppercase tracking-wider text-cyan-300">
+                  Phase 2.2 — {lang === 'am' ? 'ማቀዝቀዣ እና ዘይት ማዘዋወሪያ' : 'Cooling & Lubrication'}
+                </h3>
+                {COROLLA_COOLING_LUBRICATION.map((topic) => (
+                  <div key={topic.id} className="rounded-lg border border-slate-800 bg-slate-950/70 p-3 text-xs">
+                    <div className="font-semibold text-white">{lang === 'am' ? topic.titleAm : topic.titleEn}</div>
+                    <p className="mt-1 text-slate-300">{lang === 'am' ? topic.summaryAm : topic.summaryEn}</p>
+                    <ul className="mt-2 list-disc space-y-0.5 pl-4 text-slate-300">
+                      {(lang === 'am' ? topic.keyFactsAm : topic.keyFactsEn).map((fact, i) => (
+                        <li key={i}>{fact}</li>
+                      ))}
+                    </ul>
+                    <div className="mt-2 text-[11px] text-cyan-300">
+                      {t.sourceRefLabel}: {topic.sourceRef}
+                    </div>
+                  </div>
+                ))}
+                <h3 className="pt-2 text-xs font-semibold uppercase tracking-wider text-emerald-300">
+                  Phase 2.3 — {lang === 'am' ? 'ነዳጅ እና ኢግኒሽን' : 'Fuel & Ignition'}
+                </h3>
+                {COROLLA_FUEL_IGNITION.map((topic) => (
+                  <div key={topic.id} className="rounded-lg border border-slate-800 bg-slate-950/70 p-3 text-xs">
+                    <div className="font-semibold text-white">{lang === 'am' ? topic.titleAm : topic.titleEn}</div>
+                    <p className="mt-1 text-slate-300">{lang === 'am' ? topic.summaryAm : topic.summaryEn}</p>
+                    <ul className="mt-2 list-disc space-y-0.5 pl-4 text-slate-300">
+                      {(lang === 'am' ? topic.keyFactsAm : topic.keyFactsEn).map((fact, i) => (
+                        <li key={i}>{fact}</li>
+                      ))}
+                    </ul>
+                    <div className="mt-2 text-[11px] text-emerald-300">
                       {t.sourceRefLabel}: {topic.sourceRef}
                     </div>
                   </div>
