@@ -239,7 +239,7 @@ export function createServiceRequestService(platform: PlatformServices) {
   async function denyMutation(
     actor: VerifiedActor,
     decision: Extract<AuthorizationDecision, { allowed: false }>,
-    action: PlatformAction,
+    action: string,
     resourceType: string,
     resourceId: string,
   ): Promise<never> {
@@ -324,7 +324,7 @@ export function createServiceRequestService(platform: PlatformServices) {
         { type: 'vehicle', id: vehicleId, garageId },
         store,
       );
-      if (!decision.allowed) {
+      if (decision.allowed === false) {
         await denyMutation(
           actor,
           decision,
@@ -332,6 +332,8 @@ export function createServiceRequestService(platform: PlatformServices) {
           'vehicle',
           vehicleId,
         );
+        // Keep the denial branch explicitly terminating for TypeScript narrowing.
+        throw new PlatformError(decision.status, decision.message);
       }
       const organization = decision.context.organization ?? null;
 
@@ -445,7 +447,7 @@ export function createServiceRequestService(platform: PlatformServices) {
         { type: 'service_request', id: requestId },
         store,
       );
-      if (!decision.allowed) {
+      if (decision.allowed === false) {
         await denyMutation(
           actor,
           decision,
@@ -453,6 +455,8 @@ export function createServiceRequestService(platform: PlatformServices) {
           'service_request',
           requestId,
         );
+        // Keep the denial branch explicitly terminating for TypeScript narrowing.
+        throw new PlatformError(decision.status, decision.message);
       }
       const request = decision.context.request;
       const relationships = decision.context.relationships;
@@ -570,7 +574,7 @@ export function createServiceRequestService(platform: PlatformServices) {
         { type: 'service_request', id: requestId },
         store,
       );
-      if (!decision.allowed) {
+      if (decision.allowed === false) {
         await denyMutation(
           actor,
           decision,
@@ -578,6 +582,8 @@ export function createServiceRequestService(platform: PlatformServices) {
           'service_request',
           requestId,
         );
+        // Keep the denial branch explicitly terminating for TypeScript narrowing.
+        throw new PlatformError(decision.status, decision.message);
       }
       const request = decision.context.request;
       const organization = decision.context.organization;
@@ -681,7 +687,7 @@ export function createServiceRequestService(platform: PlatformServices) {
         { type: 'service_request', id: requestId },
         store,
       );
-      if (!decision.allowed) {
+      if (decision.allowed === false) {
         await denyMutation(
           actor,
           decision,
@@ -689,6 +695,8 @@ export function createServiceRequestService(platform: PlatformServices) {
           'service_request',
           requestId,
         );
+        // Keep the denial branch explicitly terminating for TypeScript narrowing.
+        throw new PlatformError(decision.status, decision.message);
       }
       const request = decision.context.request;
       const organization = decision.context.organization;
