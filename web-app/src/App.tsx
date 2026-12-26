@@ -90,7 +90,6 @@ const MechanicDashboard = React.lazy(() =>
 );
 
 const WorkshopPage = React.lazy(() => import('./workshop/WorkshopPage'));
-const CorollaWorkshopPage = React.lazy(() => import('./workshop/corolla/CorollaWorkshopPage'));
 const CampusDashboard = React.lazy(() => import('./pages/campus/CampusDashboard'));
 const CampusTutor = React.lazy(() => import('./pages/campus/CampusTutor'));
 const CampusWorkshop = React.lazy(() => import('./pages/campus/CampusWorkshop'));
@@ -228,23 +227,7 @@ function App() {
           }
         />
 
-        <Route
-          path="/workshop/corolla-2004"
-          element={
-            <ProtectedRoute>
-              <React.Suspense
-                fallback={
-                  <div className="flex min-h-screen items-center justify-center bg-[#070d14] text-sm text-slate-300">
-                    Loading Corolla 3D workshop…
-                  </div>
-                }
-              >
-                <CorollaWorkshopPage />
-              </React.Suspense>
-            </ProtectedRoute>
-          }
-        />
-        <Route path="/workshop/corolla" element={<Navigate to="/workshop/corolla-2004" replace />} />
+        
 
         <Route
           path="/lab/:moduleId"
