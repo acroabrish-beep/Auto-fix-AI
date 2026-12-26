@@ -71,7 +71,9 @@ export function buildCorollaScene(initialConfig: CorollaVehicleConfig): CorollaS
   const baseGroup = new THREE.Group();
   const transaxleGroup = new THREE.Group();
   const equipmentGroup = new THREE.Group();
-  root.add(baseGroup, transaxleGroup, equipmentGroup);
+  const interiorGroup = new THREE.Group();
+  interiorGroup.name = 'corolla-2004-educational-interior';
+  root.add(baseGroup, transaxleGroup, equipmentGroup, interiorGroup);
 
   // Educational 4-door sedan body shell (translucent)
   baseGroup.add(makeBox(1.7, 0.95, 4.53, 0x334155, 'cor_edu_body_shell', [0, 0.72, 0], 0.16));
@@ -97,6 +99,16 @@ export function buildCorollaScene(initialConfig: CorollaVehicleConfig): CorollaS
   baseGroup.add(makeCylinder(0.14, 0.14, 0.07, 0xdc2626, 'cor_brk_rear_drum', [-0.73, 0.32, -1.3], Math.PI / 2));
   baseGroup.add(makeCylinder(0.14, 0.14, 0.07, 0xdc2626, 'cor_brk_rear_drum', [0.73, 0.32, -1.3], Math.PI / 2));
   baseGroup.add(makeBox(1.05, 0.06, 0.08, 0x22c55e, 'cor_steer_rack', [0, 0.34, 1.18]));
+
+  // Non-selectable educational cabin geometry used by the interior camera preset.
+  interiorGroup.add(makeBox(1.28, 0.1, 0.3, 0x1e293b, '', [0, 0.86, 0.64]));
+  interiorGroup.add(makeBox(0.44, 0.16, 0.06, 0x38bdf8, '', [0, 0.93, 0.5]));
+  const steeringWheel = makeCylinder(0.15, 0.15, 0.04, 0x475569, '', [-0.36, 0.8, 0.34]);
+  steeringWheel.rotation.x = Math.PI / 2;
+  interiorGroup.add(steeringWheel);
+  interiorGroup.add(makeBox(0.46, 0.56, 0.48, 0x0b1220, '', [-0.36, 0.55, -0.42]));
+  interiorGroup.add(makeBox(0.46, 0.56, 0.48, 0x0b1220, '', [0.36, 0.55, -0.42]));
+  interiorGroup.add(makeBox(0.48, 0.2, 0.18, 0x475569, '', [0, 0.46, 0.34]));
 
   const selectableMeshes: THREE.Mesh[] = [];
 

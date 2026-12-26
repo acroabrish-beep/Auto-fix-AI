@@ -381,6 +381,9 @@ export const Dashboard = () => {
                   <Button size="sm" variant="outline" className="gap-2 bg-white" onClick={() => navigate('/workshop')}>
                      <Box className="w-4 h-4" /> 3D Workshop
                   </Button>
+                  <Button size="sm" variant="outline" className="gap-2 bg-white" onClick={() => navigate('/workshops')}>
+                     <Car className="w-4 h-4" /> Vehicle selector
+                  </Button>
                   <Button size="sm" variant="outline" className="gap-2 bg-white" onClick={() => navigate('/vehicles')}>
                      <Car className="w-4 h-4" /> {t('dashboard.garage')}
                   </Button>

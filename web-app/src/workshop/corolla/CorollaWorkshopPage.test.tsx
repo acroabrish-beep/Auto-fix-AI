@@ -52,4 +52,32 @@ describe('CorollaWorkshopPage', () => {
     expect((screen.getByLabelText('ABS Equipment') as HTMLSelectElement).value).toBe('unknown');
     expect((screen.getByLabelText('Moon Roof') as HTMLSelectElement).value).toBe('unknown');
   });
+
+  it('gates transmission-specific and optional equipment components by configuration', () => {
+    render(<CorollaWorkshopPage />);
+
+    expect(screen.getByRole('button', { name: 'C59 5-Speed Manual Transaxle' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'A245E 4-Speed Automatic Transaxle' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Skid Control ECU with Actuator (S1)' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Moon Roof Assembly (Control Relay & Motor)' })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Transaxle'), { target: { value: 'A245E' } });
+    expect(screen.queryByRole('button', { name: 'C59 5-Speed Manual Transaxle' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'A245E 4-Speed Automatic Transaxle' })).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('ABS Equipment'), { target: { value: 'equipped' } });
+    expect(screen.getByRole('button', { name: 'Skid Control ECU with Actuator (S1)' })).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Moon Roof'), { target: { value: 'equipped' } });
+    expect(
+      screen.getByRole('button', { name: 'Moon Roof Assembly (Control Relay & Motor)' }),
+    ).toBeTruthy();
+  });
+
+  it('links to the vehicle selector and the preserved Vitz workshop', () => {
+    render(<CorollaWorkshopPage />);
+
+    expect(screen.getByRole('link', { name: 'All workshops' }).getAttribute('href')).toBe('/workshops');
+    expect(screen.getByRole('link', { name: 'Vitz XP130 workshop' }).getAttribute('href')).toBe('/workshop');
+  });
 });

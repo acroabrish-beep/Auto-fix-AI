@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { WORKSHOP_PARTS } from '../workshopData';
 import {
   COROLLA_COMPONENTS,
   COROLLA_DEFAULT_CONFIG,
@@ -81,5 +82,21 @@ describe('corollaData', () => {
 
     const moonroof = COROLLA_COMPONENTS.find((c) => c.id === 'cor_opt_moonroof')!;
     expect(moonroof.sources.some((s) => s.pdfFilename === '140 moon roof.pdf')).toBe(true);
+  });
+
+  it('keeps component IDs and labels isolated from the Vitz XP130 workshop', () => {
+    const vitzIds = new Set<string>(WORKSHOP_PARTS.map((part) => part.id));
+    const corollaIds = new Set(COROLLA_COMPONENTS.map((component) => component.id));
+
+    expect(corollaIds.size).toBe(COROLLA_COMPONENTS.length);
+    for (const component of COROLLA_COMPONENTS) {
+      expect(vitzIds.has(component.id)).toBe(false);
+      expect(component.name).not.toMatch(/Vitz|XP130|1NR-FE/i);
+      expect(component.nameAm).not.toMatch(/Vitz|XP130|1NR-FE/i);
+    }
+    for (const vitzId of vitzIds) {
+      expect(vitzId.startsWith('cor_')).toBe(false);
+      expect(corollaIds.has(vitzId)).toBe(false);
+    }
   });
 });

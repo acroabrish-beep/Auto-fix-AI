@@ -8,7 +8,7 @@ import { COROLLA_TRANSLATIONS } from './corollaTranslations';
 import { buildCorollaScene, type CorollaSceneHandle } from './scene/corollaSceneBuilder';
 import { CorollaFallback2D } from './CorollaFallback2D';
 
-export type CorollaCameraPreset = 'exterior' | 'engineBay' | 'undercarriage';
+export type CorollaCameraPreset = 'exterior' | 'interior' | 'engineBay' | 'undercarriage';
 
 interface CorollaWorkshopSceneProps {
   lang: CorollaLang;
@@ -20,8 +20,12 @@ interface CorollaWorkshopSceneProps {
   forceFallback2D?: boolean;
 }
 
-const CAMERA_PRESETS: Record<CorollaCameraPreset, { pos: [number, number, number]; target: [number, number, number] }> = {
+export const COROLLA_CAMERA_PRESETS: Record<
+  CorollaCameraPreset,
+  { pos: [number, number, number]; target: [number, number, number] }
+> = {
   exterior: { pos: [3.2, 2.0, 3.6], target: [0, 0.55, 0.2] },
+  interior: { pos: [0.05, 1.35, -0.85], target: [0, 0.9, 0.45] },
   engineBay: { pos: [1.3, 1.45, 2.3], target: [0, 0.6, 1.35] },
   undercarriage: { pos: [2.2, -0.55, 1.8], target: [0, 0.35, 0.5] },
 };
@@ -70,12 +74,12 @@ export const CorollaWorkshopScene: React.FC<CorollaWorkshopSceneProps> = ({
     scene.background = new THREE.Color(0x0b1220);
 
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
-    camera.position.set(...CAMERA_PRESETS.exterior.pos);
+    camera.position.set(...COROLLA_CAMERA_PRESETS.exterior.pos);
     cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
-    controls.target.set(...CAMERA_PRESETS.exterior.target);
+    controls.target.set(...COROLLA_CAMERA_PRESETS.exterior.target);
     controlsRef.current = controls;
 
     const ambient = new THREE.AmbientLight(0xffffff, 0.85);
@@ -151,8 +155,8 @@ export const CorollaWorkshopScene: React.FC<CorollaWorkshopSceneProps> = ({
     const cam = cameraRef.current;
     const ctrl = controlsRef.current;
     if (!cam || !ctrl) return;
-    cam.position.set(...CAMERA_PRESETS[preset].pos);
-    ctrl.target.set(...CAMERA_PRESETS[preset].target);
+    cam.position.set(...COROLLA_CAMERA_PRESETS[preset].pos);
+    ctrl.target.set(...COROLLA_CAMERA_PRESETS[preset].target);
     ctrl.update();
   };
 
@@ -187,6 +191,13 @@ export const CorollaWorkshopScene: React.FC<CorollaWorkshopSceneProps> = ({
             className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-200 hover:bg-slate-700"
           >
             {t.viewEngineBay}
+          </button>
+          <button
+            type="button"
+            onClick={() => applyPreset('interior')}
+            className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-200 hover:bg-slate-700"
+          >
+            {t.viewInterior}
           </button>
           <button
             type="button"

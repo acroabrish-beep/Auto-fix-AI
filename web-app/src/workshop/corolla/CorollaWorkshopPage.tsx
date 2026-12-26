@@ -73,7 +73,19 @@ export const CorollaWorkshopPage: React.FC = () => {
             <h1 className="text-lg font-bold text-white">{t.pageTitle}</h1>
             <p className="text-xs text-slate-400">{t.pageSubtitle}</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href="/workshops"
+              className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            >
+              All workshops
+            </a>
+            <a
+              href="/workshop"
+              className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            >
+              Vitz XP130 workshop
+            </a>
             <button
               type="button"
               onClick={() => setLang((prev) => (prev === 'en' ? 'am' : 'en'))}
