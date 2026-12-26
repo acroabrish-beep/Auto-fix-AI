@@ -290,7 +290,19 @@ export default async (context) => {
 
     if (!response.ok) {
       const errorText = await response.text().catch(() => '');
-      error(`Gemini API error status=${response.status} body=${errorText}`);
+      error(`Gemini API error status=${response.status} body=${errorText.slice(0, 500)}`);
+      if (response.status === 503) {
+        return res.json(
+          { error: 'Gemini AI is temporarily at capacity (HTTP 503). Please try again shortly.' },
+          503
+        );
+      }
+      if (response.status === 429) {
+        return res.json(
+          { error: 'Gemini AI rate limit or quota exceeded (HTTP 429). Please try again later.' },
+          429
+        );
+      }
       return res.json(
         {
           error: `Gemini API request failed (${response.status}). Check GEMINI_API_KEY and GEMINI_MODEL.`,
@@ -299,7 +311,16 @@ export default async (context) => {
       );
     }
 
-    const aiData = await response.json();
+    let aiData;
+    try {
+      aiData = await response.json();
+    } catch {
+      error('Gemini API returned malformed JSON.');
+      return res.json(
+        { error: 'Gemini AI returned an invalid response. Please try again later.' },
+        502
+      );
+    }
     const content = aiData?.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!content || typeof content !== 'string' || !content.trim()) {
       error('Gemini returned an empty response.');

@@ -1,5 +1,5 @@
-import { client } from "../../lib/appwrite/client";
-import { Functions, ExecutionMethod } from "appwrite";
+import { account, client } from "../../lib/appwrite/client";
+import { Functions, ExecutionMethod, type Models } from "appwrite";
 import { DiagnosticRequest, DiagnosticResponse } from "../../types";
 
 const functions = new Functions(client);
@@ -187,9 +187,20 @@ function validateDiagnosticRequest(request: DiagnosticRequest): { valid: boolean
   return { valid: true };
 }
 
-function classifyExecutionError(error: any, statusCode?: number): { message: string; status: number } {
-  const rawMessage = error?.message || (typeof error === 'string' ? error : '');
-  const code = error?.code ?? error?.status ?? statusCode ?? 0;
+function classifyExecutionError(error: unknown, statusCode?: number): { message: string; status: number } {
+  const details =
+    error && typeof error === 'object'
+      ? (error as { message?: unknown; code?: unknown; status?: unknown })
+      : null;
+  const rawMessage =
+    details && typeof details.message === 'string'
+      ? details.message
+      : typeof error === 'string'
+        ? error
+        : '';
+  const rawCode = details?.code ?? details?.status ?? statusCode ?? 0;
+  const numericCode = typeof rawCode === 'number' ? rawCode : Number(rawCode);
+  const code = Number.isFinite(numericCode) ? numericCode : 0;
   console.error('[diagnostics] execution error', { code, status: statusCode });
 
   const msg = rawMessage.toLowerCase();
@@ -222,7 +233,19 @@ export const diagnosticService = {
       throw new Error(validation.error);
     }
     try {
-      let execution: any;
+      // Mint a fresh JWT so the function can authenticate this caller even if
+      // Appwrite does not auto-forward the x-appwrite-user-jwt header. The
+      // function still verifies it with Appwrite's Account API; missing tokens
+      // yield 401, never a bypass.
+      let jwt: string | undefined;
+      try {
+        jwt = (await account.createJWT()).jwt;
+      } catch {
+        // Proceed without a body token so Appwrite's injected headers or a
+        // controlled 401 response decide authentication.
+      }
+
+      let execution: Models.Execution;
       try {
         execution = await functions.createExecution(functionId, JSON.stringify({
           vehicleId: request.vehicleId,
@@ -230,8 +253,9 @@ export const diagnosticService = {
           symptoms: request.symptoms,
           timing: request.timing,
           warningLights: request.warningLights,
+          ...(jwt ? { jwt } : {}),
         }));
-      } catch (error: any) {
+      } catch (error: unknown) {
         const { message } = classifyExecutionError(error);
         throw new Error(message);
       }

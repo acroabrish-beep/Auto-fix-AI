@@ -513,6 +513,7 @@ export function buildElectricalHarness(deps: HarnessDeps): HarnessHandles {
   });
   disposables.push(faultArcMat);
   const faultArc = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 8), faultArcMat);
+  faultArc.userData.ignoreLabelOcclusion = true;
   faultArc.position.set(0.84, 0.99, -0.5);
   car.add(faultArc);
 

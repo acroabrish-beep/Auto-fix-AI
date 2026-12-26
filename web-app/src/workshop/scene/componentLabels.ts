@@ -1,14 +1,17 @@
 import * as THREE from 'three';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import { getWorkshopPart, type WorkshopPartId, type WorkshopSystemId } from '../workshopData';
-import { boundingBoxForObjects } from './partFocus';
+import { isObjectVisibleInHierarchy } from './partFocus';
 
 /**
  * Floating HTML labels anchored to real 3D component positions.
  *
  * CSS2DRenderer projects each label from its scene-graph anchor every frame, so
- * labels stay attached during orbit, pan, zoom and camera changes. Visibility
- * adds distance, hood, system-filter, selected-only and overlap rules.
+ * labels stay attached during orbit, pan, zoom and component movement.
+ * Visibility adds distance, hood, system-filter, selected-only and overlap
+ * rules. Line-of-sight occlusion is a CPU raycast from the camera to each label
+ * anchor against visible vehicle meshes: it avoids overdrawing labels through
+ * the body/other components, but it is not a depth-buffer visibility test.
  */
 
 export const COMPONENT_LABEL_IDS = [
@@ -38,23 +41,90 @@ export interface LabelVisibilityInput extends ComponentLabelOptions {
   partId: WorkshopPartId;
   distance: number;
   projectedZ: number;
-  behindVehicle: boolean;
+  /** True when visible vehicle geometry blocks the camera-to-anchor ray. */
+  occluded: boolean;
+  /** False when every mesh belonging to this component is hidden/removed. */
+  partVisible?: boolean;
 }
 
 export const LABEL_MIN_DISTANCE = 1.05;
 export const LABEL_MAX_DISTANCE = 7.5;
+/** Minimum time between occlusion raycast passes while camera/scene moves. */
+export const LABEL_OCCLUSION_INTERVAL_MS = 120;
+/** Time a new occlusion state must persist before it changes label visibility. */
+export const LABEL_OCCLUSION_STABILITY_MS = 150;
 
 export function shouldShowComponentLabel(input: LabelVisibilityInput): boolean {
   if (input.mode === 'hidden') return false;
   if (!input.hoodOpen) return false;
+  if (input.partVisible === false) return false;
   if (input.distance < LABEL_MIN_DISTANCE || input.distance > LABEL_MAX_DISTANCE) return false;
   if (input.projectedZ < -1 || input.projectedZ > 1) return false;
-  if (input.behindVehicle) return false;
+  if (input.occluded) return false;
   if (input.mode === 'selected' && input.selectedPart !== input.partId) return false;
   const part = getWorkshopPart(input.partId);
   if (!part) return false;
   if (input.system !== 'all' && part.system !== input.system) return false;
   return true;
+}
+
+export interface AnchorOcclusionQuery {
+  cameraPosition: THREE.Vector3;
+  anchorWorld: THREE.Vector3;
+  /** Meshes of the label's own component; excluded so it cannot block itself. */
+  ownMeshes: ReadonlySet<THREE.Mesh>;
+  /** Vehicle meshes (body, engine bay, etc.) that can block line of sight. */
+  occluders: THREE.Mesh[];
+  raycaster?: THREE.Raycaster;
+}
+
+function materialBlocksLineOfSight(
+  mesh: THREE.Mesh,
+  hit: THREE.Intersection<THREE.Object3D>,
+): boolean {
+  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  const material = materials[hit.face?.materialIndex ?? 0] ?? materials[0];
+  if (!material) return false;
+  if (material.blending === THREE.AdditiveBlending) return false;
+  if (material.transparent && material.opacity < 0.6) return false;
+  if (material.transparent && material.depthWrite === false) return false;
+  return true;
+}
+
+/**
+ * True when another visible vehicle mesh intersects the segment from the camera
+ * to the component anchor before it reaches the anchor. Geometry is tested in
+ * world space; hidden objects, helpers flagged with
+ * `userData.ignoreLabelOcclusion`, own-part meshes and transparent effects are
+ * ignored.
+ */
+export function isAnchorOccluded({
+  cameraPosition,
+  anchorWorld,
+  ownMeshes,
+  occluders,
+  raycaster = new THREE.Raycaster(),
+}: AnchorOcclusionQuery): boolean {
+  const distance = cameraPosition.distanceTo(anchorWorld);
+  if (distance <= 0.001) return false;
+
+  const direction = new THREE.Vector3().subVectors(anchorWorld, cameraPosition).divideScalar(distance);
+  raycaster.set(cameraPosition, direction);
+  raycaster.near = 0.02;
+  raycaster.far = Math.max(0.02, distance - 0.025);
+
+  const hits = raycaster.intersectObjects(occluders, false);
+  for (const hit of hits) {
+    if (hit.distance > raycaster.far) continue;
+    const mesh = hit.object;
+    if (!(mesh instanceof THREE.Mesh)) continue;
+    if (ownMeshes.has(mesh)) continue;
+    if (mesh.userData.ignoreLabelOcclusion === true) continue;
+    if (!isObjectVisibleInHierarchy(mesh)) continue;
+    if (!materialBlocksLineOfSight(mesh, hit)) continue;
+    return true;
+  }
+  return false;
 }
 
 export interface ScreenLabelCandidate {
@@ -110,7 +180,8 @@ export interface ComponentLabelHandles {
   element: HTMLElement;
   labels: Map<WorkshopPartId, CSS2DObject>;
   setSize: (width: number, height: number) => void;
-  update: (camera: THREE.Camera, options: ComponentLabelOptions) => void;
+  /** `now` is optional for deterministic tests; it defaults to `performance.now()`. */
+  update: (camera: THREE.Camera, options: ComponentLabelOptions, now?: number) => void;
   dispose: () => void;
 }
 
@@ -121,6 +192,26 @@ export interface ComponentLabelDeps {
   partMeshes: Map<WorkshopPartId, THREE.Mesh[]>;
   onSelect: (partId: WorkshopPartId) => void;
 }
+
+interface LabelRuntime {
+  partId: WorkshopPartId;
+  object: CSS2DObject;
+  anchor: THREE.Object3D;
+  meshes: THREE.Mesh[];
+  ownMeshes: Set<THREE.Mesh>;
+  anchorWorld: THREE.Vector3;
+  lastRaycastAnchor: THREE.Vector3;
+  hasAnchorSnapshot: boolean;
+  measuredOccluded: boolean;
+  displayedOccluded: boolean;
+  hasDisplayedMeasurement: boolean;
+  pendingOccluded: boolean | null;
+  pendingSince: number;
+  wasPreEligible: boolean;
+}
+
+const SCENE_MATRIX_EPSILON = 0.002;
+const ANCHOR_MOVE_EPSILON_SQ = 0.01 * 0.01;
 
 export function createComponentLabels({
   container,
@@ -142,13 +233,15 @@ export function createComponentLabels({
   container.appendChild(element);
 
   const labels = new Map<WorkshopPartId, CSS2DObject>();
+  const runtimes: LabelRuntime[] = [];
   const anchors: THREE.Object3D[] = [];
   car.updateMatrixWorld(true);
 
   for (const partId of COMPONENT_LABEL_IDS) {
     const meshes = partMeshes.get(partId) ?? [];
     if (meshes.length === 0) continue;
-    const box = boundingBoxForObjects(meshes, false);
+    const box = new THREE.Box3();
+    for (const mesh of meshes) box.expandByObject(mesh);
     if (box.isEmpty()) continue;
     const center = box.getCenter(new THREE.Vector3());
     car.worldToLocal(center);
@@ -172,9 +265,62 @@ export function createComponentLabels({
     const object = new CSS2DObject(button);
     object.name = `component-label-${partId}`;
     object.center.set(0.5, 1);
+    object.visible = false;
     anchor.add(object);
     labels.set(partId, object);
+
+    runtimes.push({
+      partId,
+      object,
+      anchor,
+      meshes,
+      ownMeshes: new Set(meshes),
+      anchorWorld: new THREE.Vector3(),
+      lastRaycastAnchor: new THREE.Vector3(),
+      hasAnchorSnapshot: false,
+      measuredOccluded: false,
+      displayedOccluded: false,
+      hasDisplayedMeasurement: false,
+      pendingOccluded: null,
+      pendingSince: 0,
+      wasPreEligible: false,
+    });
   }
+
+  // Collect the vehicle's blocking meshes once; dynamic visibility and
+  // transforms are checked during raycasts and dirty-change detection.
+  const occluders: THREE.Mesh[] = [];
+  car.traverse((object) => {
+    if (object instanceof THREE.Mesh && object.userData.ignoreLabelOcclusion !== true) {
+      occluders.push(object);
+    }
+  });
+  const occluderMatrices = new Float32Array(occluders.length * 16);
+  const occluderVisible = new Array<boolean>(occluders.length).fill(false);
+  let sceneSnapshotValid = false;
+
+  const sceneSnapshotChanged = (): boolean => {
+    if (!sceneSnapshotValid) return true;
+    for (let i = 0; i < occluders.length; i += 1) {
+      const mesh = occluders[i];
+      if (isObjectVisibleInHierarchy(mesh) !== occluderVisible[i]) return true;
+      const matrix = mesh.matrixWorld.elements;
+      const offset = i * 16;
+      for (let j = 0; j < 16; j += 1) {
+        if (Math.abs(matrix[j] - occluderMatrices[offset + j]) > SCENE_MATRIX_EPSILON) return true;
+      }
+    }
+    return false;
+  };
+
+  const captureSceneSnapshot = (): void => {
+    for (let i = 0; i < occluders.length; i += 1) {
+      const mesh = occluders[i];
+      occluderVisible[i] = isObjectVisibleInHierarchy(mesh);
+      occluderMatrices.set(mesh.matrixWorld.elements, i * 16);
+    }
+    sceneSnapshotValid = true;
+  };
 
   const handleClick = (event: MouseEvent): void => {
     const target = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-label-part]');
@@ -201,51 +347,197 @@ export function createComponentLabels({
   const cameraDirection = new THREE.Vector3();
   const worldPosition = new THREE.Vector3();
   const projected = new THREE.Vector3();
-  const vehicleCenter = new THREE.Vector3(0, 0.8, 0);
   const toLabel = new THREE.Vector3();
-  const toCenter = new THREE.Vector3();
+  const cameraPosition = new THREE.Vector3();
+  const cameraQuaternion = new THREE.Quaternion();
+  const lastCameraPosition = new THREE.Vector3();
+  const lastCameraQuaternion = new THREE.Quaternion();
+  const anchorBox = new THREE.Box3();
+  const anchorCenter = new THREE.Vector3();
+  const raycaster = new THREE.Raycaster();
+  let cameraSnapshotValid = false;
+  let lastRaycastAt = -Infinity;
+  let occlusionDirty = true;
+  let lastOptionKey = '';
   let hadVisibleLabels = false;
 
-  const update = (camera: THREE.Camera, options: ComponentLabelOptions): void => {
+  const refreshDisplayedOcclusion = (
+    runtime: LabelRuntime,
+    now: number,
+    immediate: boolean,
+  ): void => {
+    if (!runtime.hasDisplayedMeasurement) {
+      runtime.displayedOccluded = runtime.measuredOccluded;
+      runtime.hasDisplayedMeasurement = true;
+      runtime.pendingOccluded = null;
+      return;
+    }
+    if (immediate) {
+      runtime.displayedOccluded = runtime.measuredOccluded;
+      runtime.pendingOccluded = null;
+      return;
+    }
+    if (runtime.measuredOccluded === runtime.displayedOccluded) {
+      runtime.pendingOccluded = null;
+      return;
+    }
+    if (runtime.pendingOccluded !== runtime.measuredOccluded) {
+      runtime.pendingOccluded = runtime.measuredOccluded;
+      runtime.pendingSince = now;
+      return;
+    }
+    if (now - runtime.pendingSince >= LABEL_OCCLUSION_STABILITY_MS) {
+      runtime.displayedOccluded = runtime.measuredOccluded;
+      runtime.pendingOccluded = null;
+    }
+  };
+
+  const update = (
+    camera: THREE.Camera,
+    options: ComponentLabelOptions,
+    now = typeof performance !== 'undefined' ? performance.now() : Date.now(),
+  ): void => {
+    const optionKey = `${options.mode}|${options.system}|${options.selectedPart ?? ''}|${options.hoodOpen ? '1' : '0'}`;
+    const optionChanged = optionKey !== lastOptionKey;
+    lastOptionKey = optionKey;
+    if (optionChanged) occlusionDirty = true;
+
+    // Closed hood / labels-off are the common cost-free cases: hide DOM labels
+    // without updating anchors, hashing occluders or casting any rays.
+    if (options.mode === 'hidden' || !options.hoodOpen) {
+      for (const runtime of runtimes) {
+        runtime.wasPreEligible = false;
+        runtime.object.visible = false;
+      }
+      if (hadVisibleLabels) renderer.render(scene, camera);
+      hadVisibleLabels = false;
+      return;
+    }
+
     car.updateWorldMatrix(true, true);
     camera.updateMatrixWorld();
     camera.getWorldDirection(cameraDirection);
-    const centerDepth = toCenter.copy(vehicleCenter).sub(camera.position).dot(cameraDirection);
-    const candidates: ScreenLabelCandidate[] = [];
+    camera.getWorldPosition(cameraPosition);
+    camera.getWorldQuaternion(cameraQuaternion);
 
-    for (const [partId, object] of labels) {
-      object.getWorldPosition(worldPosition);
-      const distance = camera.position.distanceTo(worldPosition);
-      projected.copy(worldPosition).project(camera);
-      const labelDepth = toLabel.copy(worldPosition).sub(camera.position).dot(cameraDirection);
-      // Practical far-side heuristic: only hide labels clearly beyond the
-      // vehicle centre, not every label that is a few centimetres farther.
-      const behindVehicle = labelDepth > centerDepth + 1.6;
-      const visible = shouldShowComponentLabel({
-        ...options,
-        partId,
-        distance,
-        projectedZ: projected.z,
-        behindVehicle,
-      });
-      if (!visible) {
-        object.visible = false;
-        continue;
-      }
-      candidates.push({
-        partId,
-        x: (projected.x * 0.5 + 0.5) * width,
-        y: (-projected.y * 0.5 + 0.5) * height,
-        distance,
-      });
+    if (
+      !cameraSnapshotValid ||
+      lastCameraPosition.distanceToSquared(cameraPosition) > 1e-6 ||
+      Math.abs(lastCameraQuaternion.dot(cameraQuaternion)) < 1 - 1e-7
+    ) {
+      occlusionDirty = true;
     }
+    if (sceneSnapshotChanged()) occlusionDirty = true;
+
+    const preCandidates: Array<{
+      runtime: LabelRuntime;
+      x: number;
+      y: number;
+      distance: number;
+    }> = [];
+
+    for (const runtime of runtimes) {
+      anchorBox.makeEmpty();
+      for (const mesh of runtime.meshes) anchorBox.expandByObject(mesh);
+      let preEligible = false;
+      if (!anchorBox.isEmpty()) {
+        anchorBox.getCenter(anchorCenter);
+        car.worldToLocal(anchorCenter);
+        runtime.anchor.position.copy(anchorCenter);
+        runtime.anchor.updateWorldMatrix(true, false);
+        runtime.object.getWorldPosition(runtime.anchorWorld);
+
+        const distance = cameraPosition.distanceTo(runtime.anchorWorld);
+        projected.copy(runtime.anchorWorld).project(camera);
+        const inFront = toLabel.copy(runtime.anchorWorld).sub(cameraPosition).dot(cameraDirection) > 0;
+        const partVisible = runtime.meshes.some((mesh) => isObjectVisibleInHierarchy(mesh));
+
+        preEligible =
+          inFront &&
+          shouldShowComponentLabel({
+            ...options,
+            partId: runtime.partId,
+            distance,
+            projectedZ: projected.z,
+            occluded: false,
+            partVisible,
+          });
+
+        if (preEligible) {
+          if (!runtime.wasPreEligible || !runtime.hasAnchorSnapshot) occlusionDirty = true;
+          if (
+            runtime.hasAnchorSnapshot &&
+            runtime.lastRaycastAnchor.distanceToSquared(runtime.anchorWorld) > ANCHOR_MOVE_EPSILON_SQ
+          ) {
+            occlusionDirty = true;
+          }
+          preCandidates.push({
+            runtime,
+            x: (projected.x * 0.5 + 0.5) * width,
+            y: (-projected.y * 0.5 + 0.5) * height,
+            distance,
+          });
+        }
+      }
+      if (!preEligible) {
+        runtime.wasPreEligible = false;
+        runtime.object.visible = false;
+      }
+    }
+
+    if (preCandidates.length === 0) {
+      if (hadVisibleLabels) renderer.render(scene, camera);
+      hadVisibleLabels = false;
+      return;
+    }
+
+    const forceMeasurement =
+      optionChanged ||
+      !cameraSnapshotValid ||
+      !sceneSnapshotValid ||
+      preCandidates.some(({ runtime }) => !runtime.wasPreEligible || !runtime.hasDisplayedMeasurement);
+    const intervalElapsed = now - lastRaycastAt >= LABEL_OCCLUSION_INTERVAL_MS;
+    const shouldMeasure =
+      (occlusionDirty || forceMeasurement) && (forceMeasurement || intervalElapsed);
+
+    if (shouldMeasure) {
+      for (const { runtime } of preCandidates) {
+        const occluded = isAnchorOccluded({
+          cameraPosition,
+          anchorWorld: runtime.anchorWorld,
+          ownMeshes: runtime.ownMeshes,
+          occluders,
+          raycaster,
+        });
+        runtime.measuredOccluded = occluded;
+        runtime.lastRaycastAnchor.copy(runtime.anchorWorld);
+        runtime.hasAnchorSnapshot = true;
+        refreshDisplayedOcclusion(runtime, now, forceMeasurement);
+      }
+      lastRaycastAt = now;
+      lastCameraPosition.copy(cameraPosition);
+      lastCameraQuaternion.copy(cameraQuaternion);
+      cameraSnapshotValid = true;
+      captureSceneSnapshot();
+      occlusionDirty = false;
+    } else {
+      for (const { runtime } of preCandidates) {
+        refreshDisplayedOcclusion(runtime, now, false);
+      }
+    }
+
+    for (const { runtime } of preCandidates) runtime.wasPreEligible = true;
+
+    const candidates: ScreenLabelCandidate[] = preCandidates
+      .filter(({ runtime }) => !runtime.displayedOccluded)
+      .map(({ runtime, x, y, distance }) => ({ partId: runtime.partId, x, y, distance }));
 
     const layout = resolveLabelOverlap(candidates);
     let anyVisible = false;
-    for (const [partId, object] of labels) {
-      const entry = layout.get(partId);
-      object.visible = entry?.visible ?? false;
-      if (object.visible) anyVisible = true;
+    for (const runtime of runtimes) {
+      const entry = layout.get(runtime.partId);
+      runtime.object.visible = entry?.visible ?? false;
+      if (runtime.object.visible) anyVisible = true;
     }
     if (anyVisible || hadVisibleLabels) renderer.render(scene, camera);
     hadVisibleLabels = anyVisible;
@@ -253,10 +545,13 @@ export function createComponentLabels({
 
   const dispose = (): void => {
     element.removeEventListener('click', handleClick);
+    element.replaceChildren();
     element.remove();
     for (const anchor of anchors) anchor.removeFromParent();
     anchors.length = 0;
     labels.clear();
+    runtimes.length = 0;
+    occluders.length = 0;
   };
 
   return { element, labels, setSize, update, dispose };

@@ -33,6 +33,7 @@
  *   node --env-file=.env setup-db.js
  */
 
+import { pathToFileURL } from 'node:url';
 import { Client, Databases, Permission, Role, TablesDB } from 'node-appwrite';
 
 const endpoint =
@@ -62,7 +63,7 @@ const USERS_CREATE = [Permission.create(Role.users())];
 /** Shared read-only content (guides are written by admins/server only). */
 const USERS_READ = [Permission.read(Role.users())];
 
-const COLLECTIONS = [
+export const COLLECTIONS = [
   {
     id: 'learning_modules',
     name: 'Learning Modules',
@@ -230,8 +231,9 @@ const COLLECTIONS = [
   {
     id: 'service_requests',
     name: 'Service Requests',
-    // Users may create; garage staff and owners update at document level.
-    permissions: USERS_CREATE,
+    // Phase 1A: server-only via /api/v1/service-requests. Clients must not
+    // read, create, update or delete these documents directly.
+    permissions: [],
     documentSecurity: true,
     attributes: [
       { key: 'title', size: 255 },
@@ -356,6 +358,73 @@ const COLLECTIONS = [
       { key: 'cost', size: 50 },
       { key: 'createdAt', size: 255 },
       { key: 'updatedAt', size: 255 },
+    ],
+  },
+  {
+    id: 'organizations',
+    name: 'Organizations',
+    // Phase 1A tenant authorization foundation. Server-only; managed by the
+    // reviewed migration/setup scripts and server API.
+    permissions: [],
+    documentSecurity: true,
+    attributes: [
+      { key: 'name', size: 255 },
+      { key: 'type', size: 50 },
+      { key: 'status', size: 50 },
+      { key: 'sourceId', size: 255 },
+      { key: 'createdAt', size: 50 },
+    ],
+  },
+  {
+    id: 'org_memberships',
+    name: 'Organization Memberships',
+    // Maps authenticated Appwrite users to organizations with org-specific roles.
+    permissions: [],
+    documentSecurity: true,
+    attributes: [
+      { key: 'userId', size: 255 },
+      { key: 'orgId', size: 255 },
+      { key: 'role', size: 50 },
+      { key: 'status', size: 50 },
+      { key: 'createdAt', size: 50 },
+      { key: 'updatedAt', size: 50 },
+    ],
+  },
+  {
+    id: 'service_request_events',
+    name: 'Service Request Events',
+    // Append-only request history and job notes. Server-only writes and reads;
+    // exposed to authorized users only through the Platform API.
+    permissions: [],
+    documentSecurity: true,
+    attributes: [
+      { key: 'requestId', size: 255 },
+      { key: 'garageId', size: 255 },
+      { key: 'organizationId', size: 255 },
+      { key: 'type', size: 50 },
+      { key: 'actorId', size: 255 },
+      { key: 'details', size: 2000 },
+      { key: 'createdAt', size: 50 },
+      { key: 'correlationId', size: 100 },
+    ],
+  },
+  {
+    id: 'audit_events',
+    name: 'Audit Events',
+    // Phase 1A server-written audit trail. Never readable, writable or
+    // deletable by browser clients. Legacy audit_logs remains separate.
+    permissions: [],
+    documentSecurity: true,
+    attributes: [
+      { key: 'actorId', size: 255 },
+      { key: 'organizationId', size: 255 },
+      { key: 'action', size: 100 },
+      { key: 'resourceType', size: 100 },
+      { key: 'resourceId', size: 255 },
+      { key: 'outcome', size: 20 },
+      { key: 'timestamp', size: 50 },
+      { key: 'correlationId', size: 100 },
+      { key: 'details', size: 1000 },
     ],
   },
   {
@@ -612,20 +681,26 @@ async function main() {
 console.log('\nDone. All collections are ready.\n');
 }
 
-main().catch((error) => {
-  console.error('\nSetup failed:', error?.message || error);
+const isMainModule =
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(process.argv[1]).href;
 
-  if (error?.code === 401) {
-    console.error(
-      'Authentication failed. Verify APPWRITE_API_KEY belongs to this project and ' +
-        'has the "databases.read" and "databases.write" scopes.'
-    );
-  } else if (error?.code === 404) {
-    console.error(
-      `Database "${databaseId}" was not found. Create it in the Appwrite console or ` +
-        'set APPWRITE_DATABASE_ID to the correct ID.'
-    );
-  }
+if (isMainModule) {
+  main().catch((error) => {
+    console.error('\nSetup failed:', error?.message || error);
 
-  process.exitCode = 1;
-});
+    if (error?.code === 401) {
+      console.error(
+        'Authentication failed. Verify APPWRITE_API_KEY belongs to this project and ' +
+          'has the "databases.read" and "databases.write" scopes.'
+      );
+    } else if (error?.code === 404) {
+      console.error(
+        `Database "${databaseId}" was not found. Create it in the Appwrite console or ` +
+          'set APPWRITE_DATABASE_ID to the correct ID.'
+      );
+    }
+
+    process.exitCode = 1;
+  });
+}

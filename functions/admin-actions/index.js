@@ -64,12 +64,105 @@ async function findProfile(userId) {
   return result?.documents?.[0] || null;
 }
 
+function organizationStatusForGarage(status) {
+  const normalized = typeof status === 'string' ? status.trim().toLowerCase() : '';
+  return ['suspended', 'disabled', 'inactive'].includes(normalized) ? 'suspended' : 'active';
+}
+
+async function ensureGarageMembership(garageId, userId, role, garageInfo = null) {
+  if (typeof garageId !== 'string' || !garageId.trim()) return null;
+  if (typeof userId !== 'string' || !userId.trim()) return null;
+
+  const normalizedGarageId = garageId.trim();
+  const normalizedUserId = userId.trim();
+  const organizationQuery = [
+    queryEqual('sourceId', normalizedGarageId),
+    queryEqual('type', 'garage'),
+  ].join('&queries[]=');
+  const existingOrganizations = await appwriteRequest(
+    `/databases/${databaseId}/collections/organizations/documents?queries[]=${organizationQuery}&limit=1`
+  );
+  let organization = existingOrganizations?.documents?.[0] || null;
+
+  if (!organization) {
+    let garage = garageInfo;
+    if (!garage) {
+      try {
+        garage = await appwriteRequest(
+          `/databases/${databaseId}/collections/garages/documents/${encodeURIComponent(normalizedGarageId)}`
+        );
+      } catch {
+        garage = null;
+      }
+    }
+    const now = new Date().toISOString();
+    organization = await appwriteRequest(
+      `/databases/${databaseId}/collections/organizations/documents`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          documentId: 'unique()',
+          data: {
+            name: typeof garage?.name === 'string' && garage.name.trim() ? garage.name.trim().slice(0, 255) : normalizedGarageId,
+            type: 'garage',
+            status: organizationStatusForGarage(garage?.status),
+            sourceId: normalizedGarageId,
+            createdAt: now,
+          },
+          permissions: [],
+        }),
+      }
+    );
+  }
+
+  if (!organization?.$id) {
+    throw new Error('Could not resolve the garage organization for membership.');
+  }
+
+  const membershipQuery = [
+    queryEqual('orgId', organization.$id),
+    queryEqual('userId', normalizedUserId),
+    queryEqual('role', role),
+  ].join('&queries[]=');
+  const existingMemberships = await appwriteRequest(
+    `/databases/${databaseId}/collections/org_memberships/documents?queries[]=${membershipQuery}&limit=1`
+  );
+  const existing = existingMemberships?.documents?.[0];
+  if (existing) return existing;
+
+  const now = new Date().toISOString();
+  return appwriteRequest(
+    `/databases/${databaseId}/collections/org_memberships/documents`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        documentId: 'unique()',
+        data: {
+          userId: normalizedUserId,
+          orgId: organization.$id,
+          role,
+          status: 'active',
+          createdAt: now,
+          updatedAt: now,
+        },
+        permissions: [],
+      }),
+    }
+  );
+}
+
 // Verify the caller's Appwrite JWT using the Account API.
 // Never trust a caller-supplied user ID as authentication.
-async function verifyCaller(req) {
-  const jwt = req.headers?.['x-appwrite-user-jwt'];
+async function verifyCaller(req, bodyJwt) {
+  const headerJwt = req.headers?.['x-appwrite-user-jwt'];
+  const jwt =
+    typeof headerJwt === 'string' && headerJwt.trim()
+      ? headerJwt.trim()
+      : typeof bodyJwt === 'string' && bodyJwt.trim()
+        ? bodyJwt.trim()
+        : '';
 
-  if (typeof jwt !== 'string' || !jwt.trim()) {
+  if (!jwt) {
     return null;
   }
 
@@ -193,6 +286,13 @@ async function approveApplication(payload) {
     }),
   });
 
+  if (application.type === 'garage' && typeof application.applicantId === 'string') {
+    await ensureGarageMembership(created.$id, application.applicantId, 'garage_owner', {
+      name: application.details || 'Garage',
+      status: 'active',
+    });
+  }
+
   await writeAuditLog(actorId, 'approve_application', applicationId, `Approved ${application.type} application`);
   return { applicationId, createdId: created.$id, type: application.type };
 }
@@ -280,6 +380,13 @@ async function createInstitution(payload) {
     }
   );
 
+  if (type === 'garage' && typeof adminProfile.userId === 'string') {
+    await ensureGarageMembership(created.$id, adminProfile.userId, 'garage_owner', {
+      name: name.trim(),
+      status: 'active',
+    });
+  }
+
   await writeAuditLog(
     actorId,
     'create_institution',
@@ -306,7 +413,7 @@ export default async (context) => {
   const action = payload?.action;
   const actionPayload = payload?.payload || {};
 
-  const actorId = await verifyCaller(req);
+  const actorId = await verifyCaller(req, payload?.jwt);
   if (!actorId) {
     return res.json({ error: 'Authentication required or session expired.' }, 401);
   }

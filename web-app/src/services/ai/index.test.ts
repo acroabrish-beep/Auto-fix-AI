@@ -2,9 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   createExecution: vi.fn(),
+  createJWT: vi.fn(),
 }));
 
-vi.mock('../../lib/appwrite/client', () => ({ client: {} }));
+vi.mock('../../lib/appwrite/client', () => ({
+  client: {},
+  account: { createJWT: mocks.createJWT },
+}));
 vi.mock('appwrite', () => ({
   Functions: class {
     createExecution(...args: unknown[]) {
@@ -46,6 +50,8 @@ describe('diagnosticService.analyzeSymptoms response parsing', () => {
   beforeEach(() => {
     vi.stubEnv('VITE_APPWRITE_DIAGNOSTIC_FUNCTION_ID', 'diagnostic-fn');
     mocks.createExecution.mockReset();
+    mocks.createJWT.mockReset();
+    mocks.createJWT.mockResolvedValue({ jwt: 'fresh-diagnostic-jwt' });
   });
 
   afterEach(() => {
@@ -59,6 +65,32 @@ describe('diagnosticService.analyzeSymptoms response parsing', () => {
     expect(mocks.createExecution).toHaveBeenCalledWith(
       'diagnostic-fn',
       expect.stringContaining('"vehicleId":"vitz-1"')
+    );
+    const requestBody = JSON.parse(String(mocks.createExecution.mock.calls[0][1])) as Record<string, unknown>;
+    expect(requestBody.jwt).toBe('fresh-diagnostic-jwt');
+  });
+
+  it('still invokes the function when a JWT cannot be minted so the function can reject or use injected auth', async () => {
+    mocks.createJWT.mockRejectedValueOnce(new Error('no session'));
+    mocks.createExecution.mockResolvedValue(completed(JSON.stringify(response)));
+
+    await expect(diagnosticService.analyzeSymptoms(request)).resolves.toEqual(response);
+    const requestBody = JSON.parse(String(mocks.createExecution.mock.calls[0][1])) as Record<string, unknown>;
+    expect(requestBody).not.toHaveProperty('jwt');
+  });
+
+  it('surfaces a distinct capacity failure from Gemini HTTP 503 instead of a local defect', async () => {
+    mocks.createExecution.mockResolvedValue(
+      completed(
+        JSON.stringify({
+          error: 'The diagnostic AI service is temporarily at capacity (HTTP 503). Please try again shortly.',
+        }),
+        503
+      )
+    );
+
+    await expect(diagnosticService.analyzeSymptoms(request)).rejects.toThrow(
+      /temporarily at capacity \(HTTP 503\)/
     );
   });
 

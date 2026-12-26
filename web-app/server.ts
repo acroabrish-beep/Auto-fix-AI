@@ -21,6 +21,9 @@ import '@napi-rs/canvas';
 import { PDFParse } from 'pdf-parse';
 import { answerRagQuery, type RagDocument } from './src/core/rag.js';
 import { parsePagesFromText } from './src/core/pageText.js';
+import { PlatformError, type PlatformServices } from './server/platform/model.js';
+import { createPlatformRouter } from './server/platform/routes.js';
+import { createPlatformFromEnv } from './server/platform/appwritePlatform.js';
 
 export { parsePagesFromText as splitTextPages };
 
@@ -309,9 +312,26 @@ async function suggestWithGemini(material: ReturnType<typeof readMaterial>): Pro
     throw new ApiError(502, 'The AI service could not be reached. No questions were generated.');
   }
   if (!response.ok) {
+    if (response.status === 503) {
+      throw new ApiError(
+        503,
+        'The AI service is temporarily at capacity (HTTP 503). No questions were generated. Please try again shortly.',
+      );
+    }
+    if (response.status === 429) {
+      throw new ApiError(
+        429,
+        'The AI service rate limit or quota was exceeded (HTTP 429). No questions were generated. Please try again later.',
+      );
+    }
     throw new ApiError(502, `The AI service rejected the request (HTTP ${response.status}). No questions were generated.`);
   }
-  const payload = (await response.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+  let payload: { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+  try {
+    payload = (await response.json()) as typeof payload;
+  } catch {
+    throw new ApiError(502, 'The AI service returned an invalid response. No questions were generated.');
+  }
   const text = payload.candidates?.[0]?.content?.parts?.map((part) => part.text ?? '').join('') ?? '';
   if (!text.trim()) throw new ApiError(502, 'The AI service returned an empty response. No questions were generated.');
   return validateQuestions(extractJsonArray(text), material);
@@ -378,10 +398,20 @@ function readRagRequest(body: unknown): {
   };
 }
 
-export function createApp(): express.Express {
+export interface CreateAppOptions {
+  /** Optional injected Platform services (used by automated tests). */
+  platform?: PlatformServices | null;
+}
+
+export function createApp(options: CreateAppOptions = {}): express.Express {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '8mb' }));
+
+  // Phase 1A Platform API: server-enforced tenant authorization for service requests.
+  const platform =
+    options.platform !== undefined ? options.platform : createPlatformFromEnv();
+  app.use('/api/v1', createPlatformRouter(platform));
 
   app.get('/api/campus/health', (_request, response) => {
     response.json({ ok: true, quizSuggestionConfigured: Boolean(process.env.GEMINI_API_KEY), model: GEMINI_MODEL });
@@ -426,6 +456,10 @@ export function createApp(): express.Express {
   }
 
   app.use((error: unknown, _request: Request, response: Response, _next: NextFunction) => {
+    if (error instanceof PlatformError) {
+      response.status(error.status).json({ error: error.message });
+      return;
+    }
     if (error instanceof multer.MulterError) {
       const status = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
       response.status(status).json({ error: error.code === 'LIMIT_FILE_SIZE' ? 'File is larger than 20 MB.' : `Upload failed: ${error.code}` });

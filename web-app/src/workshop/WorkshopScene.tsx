@@ -1,7 +1,6 @@
 ﻿import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import type { KeyState } from '../lab/engine/circuit';
 import type { CameraView, WorkshopPartId, WorkshopSystemId } from './workshopData';
 import { CAMERA_VIEW_PRESETS } from './workshopData';
@@ -209,6 +208,7 @@ export default function WorkshopScene({
 
     const width = container.clientWidth || 800;
     const height = container.clientHeight || 600;
+    let disposed = false;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x070d14);
@@ -540,18 +540,30 @@ export default function WorkshopScene({
     engineBayLight.position.set(1.25, 2.0, 0.18);
     scene.add(engineBayLight);
 
-    try {
-      RectAreaLightUniformsLib.init();
-      const softboxA = new THREE.RectAreaLight(0xfff7ed, 6.5, 4.2, 2.0);
-      softboxA.position.set(0.4, 4.3, 1.6);
-      softboxA.lookAt(0, 0.7, 0);
-      scene.add(softboxA);
-      const softboxB = new THREE.RectAreaLight(0xdbeafe, 4.2, 3.2, 1.6);
-      softboxB.position.set(-2.6, 3.9, -2.0);
-      softboxB.lookAt(0.2, 0.8, 0);
-      scene.add(softboxB);
-    } catch {
-      // RectAreaLight is optional; directional/point lights still light the bay.
+    // RectAreaLight needs a large lookup-texture library. Load it only for
+    // hardware WebGL after the scene is interactive; software renderers keep
+    // the directional/point rig so they do not download or parse that chunk.
+    if (!softwareRenderer) {
+      void import('three/examples/jsm/lights/RectAreaLightUniformsLib.js')
+        .then(({ RectAreaLightUniformsLib }) => {
+          if (disposed) return;
+          try {
+            RectAreaLightUniformsLib.init();
+            const softboxA = new THREE.RectAreaLight(0xfff7ed, 6.5, 4.2, 2.0);
+            softboxA.position.set(0.4, 4.3, 1.6);
+            softboxA.lookAt(0, 0.7, 0);
+            scene.add(softboxA);
+            const softboxB = new THREE.RectAreaLight(0xdbeafe, 4.2, 3.2, 1.6);
+            softboxB.position.set(-2.6, 3.9, -2.0);
+            softboxB.lookAt(0.2, 0.8, 0);
+            scene.add(softboxB);
+          } catch {
+            // RectAreaLight is optional; directional/point lights still light the bay.
+          }
+        })
+        .catch(() => {
+          // Optional studio softboxes are skipped if the lazy chunk cannot load.
+        });
     }
 
     const car = new THREE.Group();
@@ -1783,11 +1795,13 @@ export default function WorkshopScene({
     redMarker.position.fromArray(PART_ANCHORS.batteryPositive ?? [0, 0, 0]);
     redMarker.visible = false;
     redMarker.raycast = () => undefined;
+    redMarker.userData.ignoreLabelOcclusion = true;
     car.add(redMarker);
     const blackMarker = new THREE.Mesh(new THREE.SphereGeometry(0.03, 16, 12), markerBlackMaterial);
     blackMarker.position.fromArray(PART_ANCHORS.batteryNegative ?? [0, 0, 0]);
     blackMarker.visible = false;
     blackMarker.raycast = () => undefined;
+    blackMarker.userData.ignoreLabelOcclusion = true;
     car.add(blackMarker);
 
     // Detailed routed harness and animated engine internals.
@@ -2288,17 +2302,10 @@ export default function WorkshopScene({
     window.addEventListener('pointerdown', unlockAudio);
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(handles.animationId);
       sceneRef.current = null;
       window.removeEventListener('pointerdown', unlockAudio);
-      handles.audio.dispose();
-      handles.harness.dispose();
-      handles.engineAssembly.dispose();
-      handles.gauge?.dispose();
-      environment.dispose();
-      flakeBump?.dispose();
-      floorTexture?.dispose();
-      contactTexture?.dispose();
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
@@ -2308,16 +2315,53 @@ export default function WorkshopScene({
       canvas.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('resize', handleResize);
       resizeObserver?.disconnect();
+      labels.dispose();
+      handles.audio.dispose();
+
+      // Collect every GPU-backed resource reachable from the scene once.
+      // Geometries, materials and textures are shared across meshes, helpers
+      // and transient effects, so per-object or per-owner disposal would
+      // double-dispose the same resources. Harness, engine-assembly and gauge
+      // resources are all attached to the scene graph and covered here.
+      const environmentMap = environment.envMap;
+      const geometries = new Set<THREE.BufferGeometry>();
+      const materials = new Set<THREE.Material>();
+      const textures = new Set<THREE.Texture>();
+      if (flakeBump) textures.add(flakeBump);
+      if (floorTexture) textures.add(floorTexture);
+      if (contactTexture) textures.add(contactTexture);
+      if (handles.gauge?.texture) textures.add(handles.gauge.texture);
+
       scene.traverse((object) => {
-        if (object instanceof THREE.Mesh) {
-          object.geometry.dispose();
-          const materials = Array.isArray(object.material) ? object.material : [object.material];
-          for (const material of materials) material.dispose();
+        const disposable = object as THREE.Object3D & {
+          geometry?: THREE.BufferGeometry;
+          material?: THREE.Material | THREE.Material[];
+        };
+        if (disposable.geometry instanceof THREE.BufferGeometry) geometries.add(disposable.geometry);
+        if (Array.isArray(disposable.material)) {
+          for (const material of disposable.material) {
+            if (material instanceof THREE.Material) materials.add(material);
+          }
+        } else if (disposable.material instanceof THREE.Material) {
+          materials.add(disposable.material);
         }
       });
+      for (const material of materials) {
+        for (const value of Object.values(material as unknown as Record<string, unknown>)) {
+          if (value instanceof THREE.Texture && value !== environmentMap) textures.add(value);
+        }
+      }
+      for (const geometry of geometries) geometry.dispose();
+      for (const material of materials) material.dispose();
+      for (const texture of textures) texture.dispose();
+
+      // The studio environment map is referenced by scene.environment rather
+      // than by a material, so clear and dispose it explicitly. Static LTC
+      // lookup textures initialized by RectAreaLightUniformsLib are shared
+      // globally by Three.js and intentionally left alive for remounts.
+      scene.environment = null;
+      environment.dispose();
       renderer.dispose();
-      labels.dispose();
-      if (environment.envMap) scene.environment = null;
       renderer.forceContextLoss();
       if (canvas.parentElement === container) container.removeChild(canvas);
     };

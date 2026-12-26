@@ -1,5 +1,5 @@
-import { client } from '../../lib/appwrite/client';
-import { Functions } from 'appwrite';
+import { account, client } from '../../lib/appwrite/client';
+import { Functions, type Models } from 'appwrite';
 
 const functions = new Functions(client);
 
@@ -12,9 +12,20 @@ function getServerFunctionId(): string {
   return functionId;
 }
 
-function classifyError(error: any, statusCode?: number): { message: string; status: number } {
-  const rawMessage = error?.message || (typeof error === 'string' ? error : '');
-  const code = error?.code ?? error?.status ?? statusCode ?? 0;
+function classifyError(error: unknown, statusCode?: number): { message: string; status: number } {
+  const details =
+    error && typeof error === 'object'
+      ? (error as { message?: unknown; code?: unknown; status?: unknown })
+      : null;
+  const rawMessage =
+    details && typeof details.message === 'string'
+      ? details.message
+      : typeof error === 'string'
+        ? error
+        : '';
+  const rawCode = details?.code ?? details?.status ?? statusCode ?? 0;
+  const numericCode = typeof rawCode === 'number' ? rawCode : Number(rawCode);
+  const code = Number.isFinite(numericCode) ? numericCode : 0;
   // Log real details for operators; never surface them to users.
   // eslint-disable-next-line no-console
   console.error('[adminActions] execution error', { code, status: statusCode, message: rawMessage });
@@ -37,23 +48,32 @@ function classifyError(error: any, statusCode?: number): { message: string; stat
 
 export async function runAdminAction<T = unknown>(
   action: string,
-  payload: Record<string, any> = {}
+  payload: Record<string, unknown> = {}
 ): Promise<T> {
-  let execution: any;
+  // Mint a fresh JWT so the server function can verify the caller regardless
+  // of whether Appwrite auto-forwards the x-appwrite-user-jwt header.
+  let jwt: string | undefined;
+  try {
+    jwt = (await account.createJWT()).jwt;
+  } catch {
+    // The function will verify Appwrite's injected headers or return 401.
+  }
+
+  let execution: Models.Execution;
   try {
     execution = await functions.createExecution(
       getServerFunctionId(),
-      JSON.stringify({ action, payload })
+      JSON.stringify({ action, payload, ...(jwt ? { jwt } : {}) })
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
     const { message } = classifyError(error);
     throw new Error(message);
   }
 
-  const statusCode = execution?.responseStatusCode ?? 0;
+  const statusCode = execution.responseStatusCode ?? 0;
 
-  const parseBody = () => {
-    if (!execution?.responseBody) return null;
+  const parseBody = (): unknown => {
+    if (!execution.responseBody) return null;
     try {
       return JSON.parse(execution.responseBody);
     } catch {
@@ -62,23 +82,28 @@ export async function runAdminAction<T = unknown>(
   };
 
   const parsedBody = parseBody();
+  const bodyRecord =
+    parsedBody && typeof parsedBody === 'object' && !Array.isArray(parsedBody)
+      ? (parsedBody as Record<string, unknown>)
+      : null;
 
-  if (execution?.status === 'failed' || statusCode >= 400) {
-    const { message } = classifyError(new Error(parsedBody?.error || ''), statusCode);
+  if (execution.status === 'failed' || statusCode >= 400) {
+    const serverError = typeof bodyRecord?.error === 'string' ? bodyRecord.error : '';
+    const { message } = classifyError(new Error(serverError), statusCode);
     throw new Error(message);
   }
 
-  if (!execution?.responseBody) {
+  if (!execution.responseBody) {
     throw new Error('Something went wrong. Please try again.');
   }
 
-  if (parsedBody?.error) {
-    const { message } = classifyError(new Error(parsedBody.error), statusCode);
+  if (typeof bodyRecord?.error === 'string') {
+    const { message } = classifyError(new Error(bodyRecord.error), statusCode);
     throw new Error(message);
   }
 
-  if (parsedBody && typeof parsedBody === 'object' && 'data' in parsedBody) {
-    return (parsedBody as { data: T }).data;
+  if (bodyRecord && typeof bodyRecord === 'object' && 'data' in bodyRecord) {
+    return bodyRecord.data as T;
   }
 
   return parsedBody as T;

@@ -36,7 +36,6 @@ import {
 } from 'lucide-react';
 
 import { useAuth } from '../contexts/AuthContext';
-import { LabEngine } from '../pages/LabEngine';
 import { labService } from '../services/lab/labService';
 import {
   getScenario,
@@ -125,6 +124,10 @@ const GuidedWorkshopPanel = React.lazy(() =>
 );
 const DzireSimulatorPanel = React.lazy(() =>
   import('./DzireSimulatorPanel').then((module) => ({ default: module.DzireSimulatorPanel })),
+);
+// The 2D lab is only the fallback when WebGL is unavailable.
+const LabEngine = React.lazy(() =>
+  import('../pages/LabEngine').then((module) => ({ default: module.LabEngine })),
 );
 
 const SIMULATED_NOTICE = 'SIMULATED TRAINING DATA — NOT LIVE VEHICLE READINGS';
@@ -2873,7 +2876,15 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
             </div>
           </div>
 
-          <LabEngine />
+          <React.Suspense
+            fallback={
+              <div className="rounded-xl border border-white/10 bg-white/5 p-6 text-center text-xs text-slate-400">
+                Loading 2D electrical lab…
+              </div>
+            }
+          >
+            <LabEngine />
+          </React.Suspense>
         </div>
       </div>
     );
