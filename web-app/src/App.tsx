@@ -229,7 +229,7 @@ function App() {
         />
 
         <Route
-          path="/workshop/corolla"
+          path="/workshop/corolla-2004"
           element={
             <ProtectedRoute>
               <React.Suspense
@@ -244,6 +244,7 @@ function App() {
             </ProtectedRoute>
           }
         />
+        <Route path="/workshop/corolla" element={<Navigate to="/workshop/corolla-2004" replace />} />
 
         <Route
           path="/lab/:moduleId"

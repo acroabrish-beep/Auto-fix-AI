@@ -54,5 +54,32 @@ describe('corollaData', () => {
   it('explains why unavailable components are hidden', () => {
     const a245e = COROLLA_COMPONENTS.find((c) => c.id === 'cor_at_a245e')!;
     expect(getUnavailableReason(a245e, COROLLA_DEFAULT_CONFIG)).toContain('Requires A245E');
+
+    const diagnostics = COROLLA_COMPONENTS.find((c) => c.id === 'cor_diag_dtc_module')!;
+    const reason = getUnavailableReason(diagnostics, COROLLA_DEFAULT_CONFIG);
+    expect(reason).toContain('Outside the current verified');
+    expect(reason).not.toMatch(/0 PDFs|empty/i);
+  });
+
+  it('uses specific printed page references instead of section placeholders', () => {
+    for (const component of COROLLA_COMPONENTS) {
+      expect(component.sources.length).toBeGreaterThan(0);
+      for (const source of component.sources) {
+        expect(source.pdfFilename.trim().length).toBeGreaterThan(0);
+        expect(source.printedPage.trim().length).toBeGreaterThan(0);
+        expect(source.printedPage).not.toMatch(/^Sec\./);
+      }
+    }
+
+    const block = COROLLA_COMPONENTS.find((c) => c.id === 'cor_eng_cyl_block')!;
+    expect(block.descriptionEn).not.toMatch(/aluminum/i);
+    expect(block.sources.some((s) => s.pdfFilename === 'Major Technical Specifications.pdf')).toBe(true);
+
+    const filter = COROLLA_COMPONENTS.find((c) => c.id === 'cor_lube_oil_filter')!;
+    expect(filter.descriptionEn).not.toMatch(/spin-on/i);
+    expect(filter.sources.some((s) => s.printedPage === '17-10–17-11')).toBe(true);
+
+    const moonroof = COROLLA_COMPONENTS.find((c) => c.id === 'cor_opt_moonroof')!;
+    expect(moonroof.sources.some((s) => s.pdfFilename === '140 moon roof.pdf')).toBe(true);
   });
 });

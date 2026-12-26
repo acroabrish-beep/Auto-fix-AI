@@ -18,4 +18,10 @@ describe('corollaTrainingTasks', () => {
     expect(a245eAbsTasks.some((t) => t.id === 'cor_task_abs_sensors')).toBe(true);
     expect(a245eAbsTasks.some((t) => t.id === 'cor_task_c59_start')).toBe(false);
   });
+
+  it('uses specific printed page references in training task sources', () => {
+    for (const task of filterCorollaTrainingTasks({ ...COROLLA_DEFAULT_CONFIG, transmission: 'A245E', abs: 'equipped' })) {
+      expect(task.sourceRef).not.toMatch(/\bSec\./);
+    }
+  });
 });

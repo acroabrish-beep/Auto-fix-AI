@@ -83,6 +83,7 @@ const REQUEST_NOT_FOUND_MESSAGE = 'Service request not found.';
 
 const ALLOWED_STATUSES: ServiceRequestStatus[] = ['pending', 'in_progress', 'completed'];
 const ALLOWED_URGENCIES = ['low', 'medium', 'high'];
+const FINAL_COST_PATTERN = /^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -163,18 +164,18 @@ function encodeAuditDetails(value: Record<string, unknown>): string {
 
 function parseFinalCost(value: unknown): string | undefined {
   if (value === undefined || value === null || value === '') return undefined;
-  let cost: string;
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value) || value < 0) {
-      throw new PlatformError(400, 'Final cost must be a valid non-negative amount.');
-    }
-    cost = String(value);
-  } else if (typeof value === 'string') {
-    cost = value.trim();
-  } else {
+  if (typeof value !== 'number' && typeof value !== 'string') {
     throw new PlatformError(400, 'Final cost must be a valid non-negative amount.');
   }
-  if (!cost || cost.length > MAX_FINAL_COST_LENGTH || /[\r\n\0]/.test(cost)) {
+  const cost = typeof value === 'number' ? String(value) : value.trim();
+  const normalized = cost.replace(/,/g, '');
+  if (
+    !cost ||
+    cost.length > MAX_FINAL_COST_LENGTH ||
+    /[\r\n\0]/.test(cost) ||
+    !FINAL_COST_PATTERN.test(cost) ||
+    !Number.isFinite(Number(normalized))
+  ) {
     throw new PlatformError(400, 'Final cost must be a valid non-negative amount.');
   }
   return cost;
@@ -257,6 +258,26 @@ export function createServiceRequestService(platform: PlatformServices) {
     throw new PlatformError(decision.status, decision.message);
   }
 
+  async function denyRead(
+    actor: VerifiedActor,
+    decision: Extract<AuthorizationDecision, { allowed: false }>,
+    action: string,
+    requestId: string,
+  ): Promise<never> {
+    await writeAudit(
+      actor,
+      {
+        action,
+        resourceType: 'service_request',
+        resourceId: requestId,
+        outcome: 'denied',
+        details: { reason: decision.reason },
+      },
+      true,
+    );
+    throw new PlatformError(decision.status, decision.message);
+  }
+
   async function getAuthorizedRequest(
     actor: VerifiedActor,
     rawId: unknown,
@@ -269,9 +290,6 @@ export function createServiceRequestService(platform: PlatformServices) {
       { type: 'service_request', id: requestId },
       store,
     );
-    if (!decision.allowed) {
-      return { requestId, decision } as const;
-    }
     return { requestId, decision } as const;
   }
 
@@ -371,13 +389,13 @@ export function createServiceRequestService(platform: PlatformServices) {
     },
 
     async get(actor: VerifiedActor, rawId: unknown): Promise<ServiceRequestDetailView> {
-      const { decision } = await getAuthorizedRequest(
+      const { requestId, decision } = await getAuthorizedRequest(
         actor,
         rawId,
         'service_request:read',
       );
       if (!decision.allowed) {
-        throw new PlatformError(decision.status, decision.message);
+        return denyRead(actor, decision, 'service_request.read', requestId);
       }
       const { request, vehicle, relationships } = decision.context;
       if (!request || !vehicle || !relationships) {
@@ -413,13 +431,13 @@ export function createServiceRequestService(platform: PlatformServices) {
       actor: VerifiedActor,
       rawId: unknown,
     ): Promise<ServiceRequestHistoryView[]> {
-      const { decision } = await getAuthorizedRequest(
+      const { requestId, decision } = await getAuthorizedRequest(
         actor,
         rawId,
         'service_request:read_history',
       );
       if (!decision.allowed) {
-        throw new PlatformError(decision.status, decision.message);
+        return denyRead(actor, decision, 'service_request.read_history', requestId);
       }
       const request = decision.context.request;
       if (!request) throw new PlatformError(404, REQUEST_NOT_FOUND_MESSAGE);
@@ -738,6 +756,13 @@ export function createServiceRequestService(platform: PlatformServices) {
         store,
       );
       if (!decision.allowed) {
+        await denyMutation(
+          actor,
+          decision,
+          'garage.list_mechanics',
+          'garage',
+          '',
+        );
         throw new PlatformError(decision.status, decision.message);
       }
       const ownerOrganizations = decision.context.garageOwnerOrganizations ?? [];

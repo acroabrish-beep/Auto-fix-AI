@@ -312,9 +312,26 @@ async function suggestWithGemini(material: ReturnType<typeof readMaterial>): Pro
     throw new ApiError(502, 'The AI service could not be reached. No questions were generated.');
   }
   if (!response.ok) {
+    if (response.status === 503) {
+      throw new ApiError(
+        503,
+        'The AI service is temporarily at capacity (HTTP 503). No questions were generated. Please try again shortly.',
+      );
+    }
+    if (response.status === 429) {
+      throw new ApiError(
+        429,
+        'The AI service rate limit or quota was exceeded (HTTP 429). No questions were generated. Please try again later.',
+      );
+    }
     throw new ApiError(502, `The AI service rejected the request (HTTP ${response.status}). No questions were generated.`);
   }
-  const payload = (await response.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+  let payload: { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+  try {
+    payload = (await response.json()) as typeof payload;
+  } catch {
+    throw new ApiError(502, 'The AI service returned an invalid response. No questions were generated.');
+  }
   const text = payload.candidates?.[0]?.content?.parts?.map((part) => part.text ?? '').join('') ?? '';
   if (!text.trim()) throw new ApiError(502, 'The AI service returned an empty response. No questions were generated.');
   return validateQuestions(extractJsonArray(text), material);

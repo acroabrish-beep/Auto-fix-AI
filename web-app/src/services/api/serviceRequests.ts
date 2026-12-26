@@ -115,7 +115,7 @@ async function platformRequest<T>(path: string, init: RequestInit = {}): Promise
     serviceErrorStatus('Network error. Please check your connection and try again.', 0);
   }
 
-  let payload: any = null;
+  let payload: unknown = null;
   try {
     const text = await response.text();
     payload = text ? JSON.parse(text) : null;
@@ -125,32 +125,53 @@ async function platformRequest<T>(path: string, init: RequestInit = {}): Promise
 
   if (!response.ok) {
     const serverMessage =
-      payload && typeof payload.error === 'string' ? payload.error : '';
+      isRecord(payload) && typeof payload.error === 'string' ? payload.error.trim() : '';
     serviceErrorStatus(serverMessage || messageForStatus(response.status), response.status);
   }
-  if (payload === null) {
+  if (!isRecord(payload)) {
     serviceErrorStatus('The server returned an invalid response. Please try again.', 500);
   }
   return payload as T;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function readRequestField(payload: unknown): ServiceRequestItem {
+  if (!isRecord(payload) || !isRecord(payload.request)) {
+    serviceErrorStatus('The server returned an invalid response. Please try again.', 500);
+  }
+  return payload.request as unknown as ServiceRequestItem;
+}
+
 export const serviceRequestsApi = {
   async listMine(): Promise<ServiceRequestItem[]> {
-    const result = await platformRequest<{ requests: ServiceRequestItem[] }>('/service-requests');
-    return Array.isArray(result.requests) ? result.requests : [];
+    const result: unknown = await platformRequest('/service-requests');
+    if (!isRecord(result) || !Array.isArray(result.requests)) {
+      serviceErrorStatus('The server returned an invalid response. Please try again.', 500);
+    }
+    return result.requests as ServiceRequestItem[];
   },
 
   async get(id: string): Promise<ServiceRequestDetail> {
-    return await platformRequest<ServiceRequestDetail>(
+    const result: unknown = await platformRequest(
       `/service-requests/${encodeURIComponent(id)}`,
     );
+    if (!isRecord(result) || !isRecord(result.request) || !Array.isArray(result.history)) {
+      serviceErrorStatus('The server returned an invalid response. Please try again.', 500);
+    }
+    return result as unknown as ServiceRequestDetail;
   },
 
   async getHistory(id: string): Promise<ServiceRequestHistoryEvent[]> {
-    const result = await platformRequest<{ history: ServiceRequestHistoryEvent[] }>(
+    const result: unknown = await platformRequest(
       `/service-requests/${encodeURIComponent(id)}/history`,
     );
-    return Array.isArray(result.history) ? result.history : [];
+    if (!isRecord(result) || !Array.isArray(result.history)) {
+      serviceErrorStatus('The server returned an invalid response. Please try again.', 500);
+    }
+    return result.history as ServiceRequestHistoryEvent[];
   },
 
   async create(input: CreateServiceRequestInput): Promise<ServiceRequestItem> {
@@ -161,11 +182,11 @@ export const serviceRequestsApi = {
     };
     if (input.urgency) body.urgency = input.urgency;
     if (input.title) body.title = input.title;
-    const result = await platformRequest<{ request: ServiceRequestItem }>('/service-requests', {
+    const result: unknown = await platformRequest('/service-requests', {
       method: 'POST',
       body: JSON.stringify(body),
     });
-    return result.request;
+    return readRequestField(result);
   },
 
   async updateStatus(
@@ -174,36 +195,37 @@ export const serviceRequestsApi = {
   ): Promise<ServiceRequestItem> {
     const body: Record<string, unknown> = { status: input.status };
     if (input.finalCost !== undefined) body.finalCost = input.finalCost;
-    const result = await platformRequest<{ request: ServiceRequestItem }>(
+    const result: unknown = await platformRequest(
       `/service-requests/${encodeURIComponent(id)}/status`,
       { method: 'PATCH', body: JSON.stringify(body) },
     );
-    return result.request;
+    return readRequestField(result);
   },
 
   async assignMechanic(id: string, mechanicUserId: string | null): Promise<ServiceRequestItem> {
-    const result = await platformRequest<{ request: ServiceRequestItem }>(
+    const result: unknown = await platformRequest(
       `/service-requests/${encodeURIComponent(id)}/assign`,
       {
         method: 'POST',
         body: JSON.stringify({ mechanicUserId: mechanicUserId || null }),
       },
     );
-    return result.request;
+    return readRequestField(result);
   },
 
   async addNote(id: string, note: string): Promise<ServiceRequestItem> {
-    const result = await platformRequest<{ request: ServiceRequestItem }>(
+    const result: unknown = await platformRequest(
       `/service-requests/${encodeURIComponent(id)}/notes`,
       { method: 'POST', body: JSON.stringify({ note }) },
     );
-    return result.request;
+    return readRequestField(result);
   },
 
   async listAssignableMechanics(): Promise<AssignableMechanic[]> {
-    const result = await platformRequest<{ mechanics: AssignableMechanic[] }>(
-      '/garages/mechanics',
-    );
-    return Array.isArray(result.mechanics) ? result.mechanics : [];
+    const result: unknown = await platformRequest('/garages/mechanics');
+    if (!isRecord(result) || !Array.isArray(result.mechanics)) {
+      serviceErrorStatus('The server returned an invalid response. Please try again.', 500);
+    }
+    return result.mechanics as AssignableMechanic[];
   },
 };

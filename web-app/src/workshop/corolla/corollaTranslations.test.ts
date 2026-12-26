@@ -12,4 +12,10 @@ describe('corollaTranslations', () => {
       expect(COROLLA_TRANSLATIONS.am[k].trim().length).toBeGreaterThan(0);
     }
   });
+
+  it('does not claim RM1037U Section 05 is empty', () => {
+    expect(COROLLA_TRANSLATIONS.en.diagnosticsExcluded).not.toMatch(/empty|0 PDFs/i);
+    expect(COROLLA_TRANSLATIONS.en.diagnosticsExcluded).toMatch(/outside the current verified workshop scope/i);
+    expect(COROLLA_TRANSLATIONS.am.diagnosticsExcluded).not.toContain('ባዶ');
+  });
 });

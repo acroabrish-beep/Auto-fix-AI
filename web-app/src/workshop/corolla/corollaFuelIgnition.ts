@@ -32,28 +32,30 @@ export const COROLLA_FUEL_IGNITION: FuelIgnitionTopic[] = [
       'የነዳጅ ደረጃ: 87 ወይም ከዚያ በላይ (Unleaded)',
     ],
     componentIds: ['cor_elec_ecm'],
-    sourceRef: 'EWD533U Major Technical Specifications.pdf, p. 138; RM1037U Sec. 11',
+    sourceRef:
+      'EWD533U Major Technical Specifications.pdf (pp. 138–140); EWD533U 58 engine control.pdf (pp. 58–60); RM1037U 11-1 precautions.pdf (pp. 11-1–11-4)',
   },
   {
     id: 'fi_coil_on_plug_ignition',
     system: 'Ignition',
-    titleEn: 'Coil-on-Plug Ignition (I2–I5) & ECM Feedback',
-    titleAm: 'ኮይል-ኦን-ፕላግ ኢግኒሽን (I2–I5) እና ECM ቁጥጥር',
+    titleEn: 'Individual Ignition Coils & Igniters (I2–I5) with ECM Feedback',
+    titleAm: 'የእያንዳንዱ ሲሊንደር ኢግኒሽን ኮይል እና ኢግናይተር (I2–I5) ከ ECM ጋር',
     summaryEn:
       'Each cylinder uses an individual Ignition Coil and Igniter (I2–I5) triggered by ECM (E3/E4) via IGT1–IGT4 with shared IGF confirmation.',
     summaryAm:
       'እያንዳንዱ ሲሊንደር የራሱ ኢግኒሽን ኮይል እና ኢግናይተር (I2–I5) አለው፤ በ ECM (IGT1–IGT4) ይነሳሳል።',
     keyFactsEn: [
       'Coils: I2 (No. 1), I3 (No. 2), I4 (No. 3), I5 (No. 4)',
-      'Noise Filter (N1) suppresses ignition radio interference',
+      'Noise Filter (Ignition) N1 is included in the ignition circuit',
       'Grounds: EC (Left Side of Cylinder Head)',
     ],
     keyFactsAm: [
       'ኮይሎች: I2 (No. 1), I3 (No. 2), I4 (No. 3), I5 (No. 4)',
-      'ኖይዝ ፊልተር (N1) የሬዲዮ ድምፅ መረበሽን ይቀንሳል',
+      'የድምፅ ማጣሪያ (Ignition Noise Filter) N1 በኢግኒሽን ወረዳው ውስጥ ተካትቷል',
       'ግራውንድ: EC (Left Side of Cylinder Head)',
     ],
     componentIds: ['cor_ign_coils', 'cor_elec_ecm'],
-    sourceRef: 'EWD533U 52 starting and ignition.pdf, pp. 53–54; RM1037U Sec. 18',
+    sourceRef:
+      'EWD533U 52 starting and ignition.pdf (pp. 53–54); RM1037U 18-1 on vehicle inspection.pdf (p. 18-1), 18-2 inspection.pdf (pp. 18-2–18-3)',
   },
 ];

@@ -256,6 +256,69 @@ describe('POST /api/campus/suggest-quiz', () => {
     expect(status).toBe(400);
     expect(data.error).toMatch(/no page text/);
   });
+
+  it('maps upstream Gemini HTTP 503 capacity to a distinct 503 response', async () => {
+    const previousKey = process.env.GEMINI_API_KEY;
+    const originalFetch = globalThis.fetch;
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+    globalThis.fetch = async (input, init) => {
+      if (String(input).includes('generativelanguage.googleapis.com')) {
+        return new Response(JSON.stringify({ error: { message: 'overloaded' } }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return originalFetch(input, init);
+    };
+    try {
+      const { status, data } = await postJson<ErrorResponse>('/api/campus/suggest-quiz', {
+        material: {
+          title: 'Brake Manual',
+          unit: 'Brakes',
+          language: 'en',
+          pages: [{ page: 1, text: 'Minimum brake pad thickness is 3 mm.' }],
+        },
+      });
+      expect(status).toBe(503);
+      expect(data.error).toMatch(/temporarily at capacity \(HTTP 503\)/);
+      expect(data.questions).toBeUndefined();
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (previousKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = previousKey;
+    }
+  });
+
+  it('reports malformed upstream AI JSON as an invalid response instead of an internal error', async () => {
+    const previousKey = process.env.GEMINI_API_KEY;
+    const originalFetch = globalThis.fetch;
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+    globalThis.fetch = async (input, init) => {
+      if (String(input).includes('generativelanguage.googleapis.com')) {
+        return new Response('not-json', {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return originalFetch(input, init);
+    };
+    try {
+      const { status, data } = await postJson<ErrorResponse>('/api/campus/suggest-quiz', {
+        material: {
+          title: 'Brake Manual',
+          unit: 'Brakes',
+          language: 'en',
+          pages: [{ page: 1, text: 'Minimum brake pad thickness is 3 mm.' }],
+        },
+      });
+      expect(status).toBe(502);
+      expect(data.error).toMatch(/invalid response/);
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (previousKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = previousKey;
+    }
+  });
 });
 
 describe('POST /api/campus/rag-answer', () => {

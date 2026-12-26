@@ -29,7 +29,8 @@ export const COROLLA_TRAINING_TASKS: CorollaTrainingTask[] = [
     expectedOutcomeAm: 'ተማሪው የ 2004 ZZE130 ሞተር እና ማቀዝቀዣ ክፍሎችን ይለያል።',
     transmissionGate: 'Both',
     componentIds: ['cor_eng_1zzfe', 'cor_cool_radiator', 'cor_cool_water_pump', 'cor_cool_thermostat'],
-    sourceRef: 'RM1037U Sec. 14, 16; EWD533U p. 138',
+    sourceRef:
+      'RM1037U 14-1 engine assembly.pdf (pp. 14-1–14-3), 14-133 cylinder head1.pdf (p. 14-133), 14-146 cylinder block1.pdf (p. 14-146), 16-10 water pump1.pdf (p. 16-10), 16-11 thermostat.pdf (pp. 16-11–16-12), 16-13 radiator.pdf (p. 16-13); EWD533U Major Technical Specifications.pdf (pp. 138–140)',
   },
   {
     id: 'cor_task_c59_start',
@@ -72,7 +73,7 @@ export const COROLLA_TRAINING_TASKS: CorollaTrainingTask[] = [
     transmissionGate: 'Both',
     absGate: 'equipped',
     componentIds: ['cor_abs_ecu', 'cor_abs_sensors'],
-    sourceRef: 'EWD533U 154 ABS.pdf, pp. 154–158',
+    sourceRef: 'EWD533U 154 ABS.pdf (pp. 154–158; sensor resistances p. 156)',
   },
 ];
 

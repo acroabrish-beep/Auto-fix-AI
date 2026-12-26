@@ -1,5 +1,5 @@
 ﻿import { client, account } from '../../lib/appwrite';
-import { Functions } from 'appwrite';
+import { Functions, type Models } from 'appwrite';
 
 const functions = new Functions(client);
 
@@ -86,7 +86,7 @@ export async function generateChatReply(message: string, systemPrompt?: string):
     // returns 401 and the caller sees a sign-in prompt.
   }
 
-  let execution: any;
+  let execution: Models.Execution;
   try {
     execution = await functions.createExecution(
       CHAT_FUNCTION_ID,
@@ -96,19 +96,24 @@ export async function generateChatReply(message: string, systemPrompt?: string):
         ...(jwt ? { jwt } : {}),
       })
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const details =
+      error && typeof error === 'object'
+        ? (error as { code?: unknown; status?: unknown; message?: unknown })
+        : null;
+    const rawMessage = typeof details?.message === 'string' ? details.message : '';
     console.error('[chat-ai] execution error', {
-      code: error?.code ?? error?.status,
-      message: error?.message || 'Unknown error',
+      code: details?.code ?? details?.status,
+      message: rawMessage || 'Unknown error',
     });
-    const msg = (error?.message || '').toLowerCase();
+    const msg = rawMessage.toLowerCase();
     if (/network|cors|failed to fetch|load failed/.test(msg)) {
       throw new Error('Network error. Please check your connection and try again.');
     }
-    if (error?.code === 404 || /not found/.test(msg)) {
+    if (details?.code === 404 || /not found/.test(msg)) {
       throw new Error('The chat service is not available right now.');
     }
-    if (error?.code === 401 || /unauthorized|authentication/.test(msg)) {
+    if (details?.code === 401 || /unauthorized|authentication/.test(msg)) {
       throw new Error('You are not allowed to use the chat. Please sign in.');
     }
     throw new Error('Something went wrong. Please try again later.');
@@ -126,6 +131,11 @@ export async function generateChatReply(message: string, systemPrompt?: string):
     console.error('[chat-ai] execution failed', { status: statusCode, body: execution.responseBody });
     if (statusCode === 401) throw new Error('You are not allowed to use the chat. Please sign in.');
     if (statusCode === 404) throw new Error('The chat service is not available right now.');
+    if (statusCode === 503) {
+      throw new Error(
+        serverMessage || 'The Gemini AI service is temporarily at capacity. Please try again shortly.'
+      );
+    }
     if (statusCode >= 500) {
       throw new Error(
         serverMessage ||

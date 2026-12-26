@@ -155,9 +155,15 @@ function queryEqual(field, value) {
   }));
 }
 
-async function verifyCaller(headers) {
-  const jwt = headers?.['x-appwrite-user-jwt'];
-  if (typeof jwt !== 'string' || !jwt.trim()) return null;
+async function verifyCaller(headers, bodyJwt) {
+  const headerJwt = headers?.['x-appwrite-user-jwt'];
+  const jwt =
+    typeof headerJwt === 'string' && headerJwt.trim()
+      ? headerJwt.trim()
+      : typeof bodyJwt === 'string' && bodyJwt.trim()
+        ? bodyJwt.trim()
+        : '';
+  if (!jwt) return null;
 
   try {
     const response = await fetch(`${endpoint.replace(/\/+$/, '')}/account`, {
@@ -193,6 +199,92 @@ async function findProfileByEmail(email) {
     `/databases/${databaseId}/collections/profiles/documents?queries[]=${query}&limit=1`
   );
   return result?.documents?.[0] || null;
+}
+
+function organizationStatusForGarage(status) {
+  const normalized = text(status, 50).toLowerCase();
+  return ['suspended', 'disabled', 'inactive'].includes(normalized) ? 'suspended' : 'active';
+}
+
+async function ensureGarageMembership(garageId, userId, role, garageInfo = null) {
+  const normalizedGarageId = text(garageId, 255);
+  const normalizedUserId = text(userId, 255);
+  if (!normalizedGarageId || !normalizedUserId) return null;
+
+  const organizationQuery = [
+    queryEqual('sourceId', normalizedGarageId),
+    queryEqual('type', 'garage'),
+  ].join('&queries[]=');
+  const existingOrganizations = await appwriteRequest(
+    `/databases/${databaseId}/collections/organizations/documents?queries[]=${organizationQuery}&limit=1`
+  );
+  let organization = existingOrganizations?.documents?.[0] || null;
+
+  if (!organization) {
+    let garage = garageInfo;
+    if (!garage) {
+      try {
+        garage = await appwriteRequest(
+          `/databases/${databaseId}/collections/garages/documents/${encodeURIComponent(normalizedGarageId)}`
+        );
+      } catch {
+        garage = null;
+      }
+    }
+    const now = new Date().toISOString();
+    organization = await appwriteRequest(
+      `/databases/${databaseId}/collections/organizations/documents`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          documentId: 'unique()',
+          data: {
+            name: text(garage?.name, 255) || normalizedGarageId,
+            type: 'garage',
+            status: organizationStatusForGarage(garage?.status),
+            sourceId: normalizedGarageId,
+            createdAt: now,
+          },
+          permissions: [],
+        }),
+      }
+    );
+  }
+
+  if (!organization?.$id) {
+    throw new Error('Could not resolve the garage organization for membership.');
+  }
+
+  const membershipQuery = [
+    queryEqual('orgId', organization.$id),
+    queryEqual('userId', normalizedUserId),
+    queryEqual('role', role),
+  ].join('&queries[]=');
+  const existingMemberships = await appwriteRequest(
+    `/databases/${databaseId}/collections/org_memberships/documents?queries[]=${membershipQuery}&limit=1`
+  );
+  const existing = existingMemberships?.documents?.[0];
+  if (existing) return existing;
+
+  const now = new Date().toISOString();
+  return appwriteRequest(
+    `/databases/${databaseId}/collections/org_memberships/documents`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        documentId: 'unique()',
+        data: {
+          userId: normalizedUserId,
+          orgId: organization.$id,
+          role,
+          status: 'active',
+          createdAt: now,
+          updatedAt: now,
+        },
+        permissions: [],
+      }),
+    }
+  );
 }
 
 async function getCourse(courseId) {
@@ -558,6 +650,13 @@ async function approveApplication(payload, actor) {
     }),
   });
 
+  if (application.type === 'garage' && typeof application.applicantId === 'string') {
+    await ensureGarageMembership(created.$id, application.applicantId, 'garage_owner', {
+      name: application.details || 'Garage',
+      status: 'active',
+    });
+  }
+
   await writeAuditLog(actor.userId, 'approve_application', applicationId, `Approved ${application.type} application`);
   return { applicationId, createdId: created.$id, type: application.type };
 }
@@ -825,6 +924,13 @@ async function createInstitution(payload, actor) {
     }),
   });
 
+  if (type === 'garage' && typeof profile.userId === 'string') {
+    await ensureGarageMembership(institution.$id, profile.userId, 'garage_owner', {
+      name,
+      status: 'active',
+    });
+  }
+
   await writeAuditLog(actor.userId, 'create_institution', institution.$id, `Created ${type} ${name}`);
   return { institutionId: institution.$id, adminUserId: profile.userId, role };
 }
@@ -916,6 +1022,10 @@ async function createManagedProfile(actorProfile, payload) {
       permissions: managedProfilePermissions(actorProfile.userId),
     }),
   });
+
+  if (data.role === 'mechanic' && data.garageId) {
+    await ensureGarageMembership(data.garageId, data.userId, 'mechanic');
+  }
 
   await writeAuditLog(
     actorProfile.userId,
@@ -1128,6 +1238,7 @@ const DIAGNOSTIC_RESPONSE_SCHEMA = {
 };
 
 const MAX_AI_RESPONSE_CHARS = 256 * 1024;
+const AI_PROVIDER_TIMEOUT_MS = 30_000;
 
 export class DiagnosticAIError extends Error {
   constructor(message, code = 'invalid_ai_response', statusCode = 502) {
@@ -1484,6 +1595,7 @@ export async function runDiagnostic(payload, options = {}) {
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
       {
         method: 'POST',
+        signal: AbortSignal.timeout(AI_PROVIDER_TIMEOUT_MS),
         headers: {
           'Content-Type': 'application/json',
           'x-goog-api-key': apiKey,
@@ -1504,7 +1616,21 @@ export async function runDiagnostic(payload, options = {}) {
     );
   }
 
-  if (!response || !response.ok) {
+  if (!response) {
+    throw new DiagnosticAIError(
+      'The diagnostic service is temporarily unavailable. Please try again.',
+      'ai_provider_unavailable'
+    );
+  }
+
+  if (!response.ok) {
+    if (response.status === 503) {
+      throw new DiagnosticAIError(
+        'The diagnostic AI service is temporarily at capacity (HTTP 503). Please try again shortly.',
+        'ai_provider_capacity',
+        503
+      );
+    }
     throw new DiagnosticAIError(
       'The diagnostic service is temporarily unavailable. Please try again.',
       'ai_provider_error'
@@ -1556,7 +1682,7 @@ export default async (context) => {
   const action = text(payload?.action, 100);
 
   // --- Authenticate caller ---
-  const account = await verifyCaller(req.headers);
+  const account = await verifyCaller(req.headers, payload?.jwt);
   if (!account) {
     return res.json({ error: 'Authentication required.' }, 401);
   }

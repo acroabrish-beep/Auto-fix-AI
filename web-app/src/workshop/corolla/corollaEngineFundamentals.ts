@@ -34,16 +34,17 @@ export const COROLLA_ENGINE_FUNDAMENTALS: EngineFundamentalTopic[] = [
       'ከፍተኛ ቶርክ: 170 N·m @ 4200 rpm (125 lb-ft)',
     ],
     componentIds: ['cor_eng_1zzfe', 'cor_eng_cyl_head', 'cor_eng_cyl_block'],
-    sourceRef: 'EWD533U Major Technical Specifications.pdf, p. 138; RM1037U Sec. 14',
+    sourceRef:
+      'EWD533U Major Technical Specifications.pdf (pp. 138–140, 1ZZ-FE columns); RM1037U 14-1 engine assembly.pdf (pp. 14-1–14-3)',
   },
   {
     id: 'ef_valvetrain_sealing',
     titleEn: 'Cylinder Head, Block & Oil Sealing',
     titleAm: 'ሲሊንደር ሄድ፣ ብሎክ እና የዘይት ማሸጊያ (Sealing)',
     summaryEn:
-      'The 16-valve DOHC cylinder head sits atop an aluminum cylinder block, sealed by the cylinder head gasket, timing chain oil seal, and engine rear oil seal.',
+      'The 16-valve DOHC cylinder head mounts to the cylinder block with a cylinder head gasket; the timing chain oil seal and engine rear oil seal retain oil at their respective openings.',
     summaryAm:
-      'ባለ 16-ቫልቭ DOHC ሲሊንደር ሄድ በአልሙኒየም ሲሊንደር ብሎክ ላይ ተቀምጦ በሄድ ጋስኬት እና በዘይት ሲሎች ይታሸጋል።',
+      'ባለ 16-ቫልቭ DOHC ሲሊንደር ሄድ በሲሊንደር ሄድ ጋስኬት ከሲሊንደር ብሎክ ጋር ይገጣጠማል፤ የታይሚንግ ቼይን ዘይት ሲል እና የሞተር የኋላ ዘይት ሲል ዘይት እንዳይፈስ ይከላከላሉ።',
     keyFactsEn: [
       'Valve Mechanism: 16-Valve, DOHC',
       'Fuel System: SFI (Sequential Multiport Fuel Injection)',
@@ -55,6 +56,7 @@ export const COROLLA_ENGINE_FUNDAMENTALS: EngineFundamentalTopic[] = [
       'የነዳጅ ደረጃ: 87 ወይም ከዚያ በላይ (Unleaded)',
     ],
     componentIds: ['cor_eng_cyl_head', 'cor_eng_cyl_block'],
-    sourceRef: 'RM1037U 14-108 cylinder head gasket1.pdf, 14-128 timing chain oil seal.pdf, 14-130 engine rear oil seal.pdf',
+    sourceRef:
+      'EWD533U Major Technical Specifications.pdf (pp. 138–140); RM1037U 14-108 cylinder head gasket1.pdf (pp. 14-108–14-111), 14-128 timing chain oil seal.pdf (pp. 14-128–14-129), 14-130 engine rear oil seal.pdf (pp. 14-130–14-132)',
   },
 ];

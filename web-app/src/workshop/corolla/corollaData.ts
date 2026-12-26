@@ -79,8 +79,8 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     descriptionAm: '1794 ሲሲ ባለ 4-ሲሊንደር 16-ቫልቭ DOHC SFI ሞተር።',
     sceneNodeId: 'cor_eng_1zzfe',
     sources: [
-      { manualId: 'RM1037U', pdfFilename: '14-1 engine assembly.pdf', printedPage: 'Sec. 14' },
-      { manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138' },
+      { manualId: 'RM1037U', pdfFilename: '14-1 engine assembly.pdf', printedPage: '14-1–14-3' },
+      { manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138–140' },
     ],
   },
   {
@@ -94,7 +94,7 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     descriptionEn: 'DOHC 16-valve cylinder head assembly.',
     descriptionAm: 'DOHC ባለ 16-ቫልቭ ሲሊንደር ሄድ ስብስብ።',
     sceneNodeId: 'cor_eng_cyl_head',
-    sources: [{ manualId: 'RM1037U', pdfFilename: '14-133 cylinder head1.pdf', printedPage: 'Sec. 14' }],
+    sources: [{ manualId: 'RM1037U', pdfFilename: '14-133 cylinder head1.pdf', printedPage: '14-133' }],
   },
   {
     id: 'cor_eng_cyl_block',
@@ -104,10 +104,13 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     transmission: 'Both',
     gradeGate: 'Base',
     status: 'Verified',
-    descriptionEn: '1ZZ-FE aluminum cylinder block (79.0 x 91.5 mm bore x stroke).',
-    descriptionAm: '1ZZ-FE አልሙኒየም ሲሊንደር ብሎክ።',
+    descriptionEn: '1ZZ-FE cylinder block (79.0 x 91.5 mm bore x stroke).',
+    descriptionAm: 'የ 1ZZ-FE ሲሊንደር ብሎክ (ቦር x ስትሮክ 79.0 x 91.5 mm)።',
     sceneNodeId: 'cor_eng_cyl_block',
-    sources: [{ manualId: 'RM1037U', pdfFilename: '14-146 cylinder block1.pdf', printedPage: 'Sec. 14' }],
+    sources: [
+      { manualId: 'RM1037U', pdfFilename: '14-146 cylinder block1.pdf', printedPage: '14-146' },
+      { manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138–140' },
+    ],
   },
   {
     id: 'cor_cool_radiator',
@@ -120,7 +123,7 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     descriptionEn: 'Engine coolant heat exchanger mounted at front of engine bay.',
     descriptionAm: 'በሞተር ክፍል ፊት ለፊት የሚገኝ የሞተር ማቀዝቀዣ ራዲያተር።',
     sceneNodeId: 'cor_cool_radiator',
-    sources: [{ manualId: 'RM1037U', pdfFilename: '16-13 radiator.pdf', printedPage: 'Sec. 16' }],
+    sources: [{ manualId: 'RM1037U', pdfFilename: '16-13 radiator.pdf', printedPage: '16-13' }],
   },
   {
     id: 'cor_cool_water_pump',
@@ -133,7 +136,7 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     descriptionEn: 'Belt-driven coolant circulation pump.',
     descriptionAm: 'በቀበቶ የሚነዳ የማቀዝቀዣ ፈሳሽ ፓምፕ።',
     sceneNodeId: 'cor_cool_water_pump',
-    sources: [{ manualId: 'RM1037U', pdfFilename: '16-10 water pump1.pdf', printedPage: 'Sec. 16' }],
+    sources: [{ manualId: 'RM1037U', pdfFilename: '16-10 water pump1.pdf', printedPage: '16-10' }],
   },
   {
     id: 'cor_cool_thermostat',
@@ -146,7 +149,7 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     descriptionEn: 'Coolant temperature regulating valve.',
     descriptionAm: 'የማቀዝቀዣ ፈሳሽ ሙቀት መቆጣጠሪያ ቫልቭ።',
     sceneNodeId: 'cor_cool_thermostat',
-    sources: [{ manualId: 'RM1037U', pdfFilename: '16-11 thermostat.pdf', printedPage: 'Sec. 16' }],
+    sources: [{ manualId: 'RM1037U', pdfFilename: '16-11 thermostat.pdf', printedPage: '16-11–16-12' }],
   },
   {
     id: 'cor_cool_fan',
@@ -159,7 +162,7 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     descriptionEn: 'Electric radiator cooling fan.',
     descriptionAm: 'የኤሌክትሪክ ራዲያተር ማቀዝቀዣ ፋን።',
     sceneNodeId: 'cor_cool_fan',
-    sources: [{ manualId: 'RM1037U', pdfFilename: '16-6 cooling fan1.pdf', printedPage: 'Sec. 16' }],
+    sources: [{ manualId: 'RM1037U', pdfFilename: '16-6 cooling fan1.pdf', printedPage: '16-6' }],
   },
   {
     id: 'cor_lube_oil_filter',
@@ -169,10 +172,10 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     transmission: 'Both',
     gradeGate: 'Base',
     status: 'Verified',
-    descriptionEn: 'Spin-on engine lubrication oil filter.',
-    descriptionAm: 'የሞተር ዘይት ማጣሪያ።',
+    descriptionEn: 'Engine lubrication oil filter sub-assy.',
+    descriptionAm: 'የሞተር ዘይት ማጣሪያ ንዑስ ስብስብ።',
     sceneNodeId: 'cor_lube_oil_filter',
-    sources: [{ manualId: 'RM1037U', pdfFilename: '17-10 oil filter.pdf', printedPage: 'Sec. 17' }],
+    sources: [{ manualId: 'RM1037U', pdfFilename: '17-10 oil filter.pdf', printedPage: '17-10–17-11' }],
   },
   {
     id: 'cor_start_battery',
@@ -186,7 +189,7 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     descriptionAm: '12V 48Ah (5HR) የመኪና ባትሪ።',
     sceneNodeId: 'cor_start_battery',
     sources: [
-      { manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138' },
+      { manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138–140' },
       { manualId: 'EWD533U', pdfFilename: '52 starting and ignition.pdf', printedPage: '52' },
     ],
   },
@@ -202,7 +205,8 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     descriptionAm: '1.6 kW የሞተር ማስነሻ ስታርተር።',
     sceneNodeId: 'cor_start_starter',
     sources: [
-      { manualId: 'RM1037U', pdfFilename: '19-3 starter1.pdf', printedPage: 'Sec. 19' },
+      { manualId: 'RM1037U', pdfFilename: '19-3 starter1.pdf', printedPage: '19-3' },
+      { manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138–140' },
       { manualId: 'EWD533U', pdfFilename: '52 starting and ignition.pdf', printedPage: '52' },
     ],
   },
@@ -218,7 +222,8 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     descriptionAm: '960 W አልተርኔተር (IC Regulator ያለው)።',
     sceneNodeId: 'cor_chg_alternator',
     sources: [
-      { manualId: 'RM1037U', pdfFilename: '19-17 generator1.pdf', printedPage: 'Sec. 19' },
+      { manualId: 'RM1037U', pdfFilename: '19-17 generator1.pdf', printedPage: '19-17' },
+      { manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138–140' },
       { manualId: 'EWD533U', pdfFilename: '56 charging.pdf', printedPage: '56–57' },
     ],
   },
@@ -230,8 +235,8 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     transmission: 'Both',
     gradeGate: 'Base',
     status: 'Verified',
-    descriptionEn: '4-cylinder coil-on-plug ignition coils with integrated igniters.',
-    descriptionAm: 'ባለ 4-ሲሊንደር ኢግኒሽን ኮይሎች።',
+    descriptionEn: '4-cylinder individual ignition coils with integrated igniters.',
+    descriptionAm: 'ባለ 4-ሲሊንደር ነጠላ ኢግኒሽን ኮይሎች ከተካተቱ ኢግናይተሮች ጋር።',
     sceneNodeId: 'cor_ign_coils',
     sources: [{ manualId: 'EWD533U', pdfFilename: '52 starting and ignition.pdf', printedPage: '53' }],
   },
@@ -276,8 +281,8 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     descriptionAm: 'ባለ 5-ፍጥነት ማኑዋል ትራንስአክስል (ከ A245E ጋር በአንድ ጊዜ አይገጠምም)።',
     sceneNodeId: 'cor_mt_c59',
     sources: [
-      { manualId: 'RM1037U', pdfFilename: '41-25 manual transaxle1.pdf', printedPage: 'Sec. 41' },
-      { manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138' },
+      { manualId: 'RM1037U', pdfFilename: '41-25 manual transaxle1.pdf', printedPage: '41-25–41-27' },
+      { manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138–140' },
     ],
   },
   {
@@ -291,7 +296,7 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     descriptionEn: 'Manual transaxle clutch assembly.',
     descriptionAm: 'የማኑዋል ትራንስአክስል ክላች ስብስብ።',
     sceneNodeId: 'cor_mt_clutch_disc',
-    sources: [{ manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138' }],
+    sources: [{ manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138–140' }],
   },
   {
     id: 'cor_mt_clutch_start_sw',
@@ -318,8 +323,8 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     descriptionAm: 'ባለ 4-ፍጥነት አውቶማቲክ ትራንስአክስል (ከ C59 ጋር በአንድ ጊዜ አይገጠምም)።',
     sceneNodeId: 'cor_at_a245e',
     sources: [
-      { manualId: 'RM1037U', pdfFilename: '40-1 precautions.pdf', printedPage: 'Sec. 40' },
-      { manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138' },
+      { manualId: 'RM1037U', pdfFilename: '40-1 precautions.pdf', printedPage: '40-1' },
+      { manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138–140' },
     ],
   },
   {
@@ -333,7 +338,9 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     descriptionEn: 'Hydraulic fluid coupling for A245E automatic transaxle.',
     descriptionAm: 'ለ A245E አውቶማቲክ ትራንስአክስል የሚያገለግል ቶርክ ኮንቨርተር።',
     sceneNodeId: 'cor_at_torque_conv',
-    sources: [{ manualId: 'RM1037U', pdfFilename: '40-20 torque converter inspection.pdf', printedPage: 'Sec. 40' }],
+    sources: [
+      { manualId: 'RM1037U', pdfFilename: '40-20 torque converter inspection.pdf', printedPage: '40-20–40-21' },
+    ],
   },
   {
     id: 'cor_at_ect_solenoid',
@@ -375,7 +382,7 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     descriptionEn: 'Independent MacPherson strut front suspension with standard stabilizer bar.',
     descriptionAm: 'የፊት ማክፈርሰን ስትራት ሰስፔንሽን።',
     sceneNodeId: 'cor_susp_front_strut',
-    sources: [{ manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138' }],
+    sources: [{ manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138–140' }],
   },
   {
     id: 'cor_susp_rear_beam',
@@ -388,7 +395,7 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     descriptionEn: 'Torsion beam rear suspension with standard stabilizer bar.',
     descriptionAm: 'የኋላ ቶርሽን ቢም ሰስፔንሽን።',
     sceneNodeId: 'cor_susp_rear_beam',
-    sources: [{ manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138' }],
+    sources: [{ manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138–140' }],
   },
   {
     id: 'cor_brk_front_disc',
@@ -401,7 +408,7 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     descriptionEn: 'Ventilated front disc brake assemblies.',
     descriptionAm: 'የፊት ዲስክ ፍሬን ስብስብ።',
     sceneNodeId: 'cor_brk_front_disc',
-    sources: [{ manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138' }],
+    sources: [{ manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138–140' }],
   },
   {
     id: 'cor_brk_rear_drum',
@@ -414,7 +421,7 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     descriptionEn: 'Rear drum brakes with duo-servo parking brake.',
     descriptionAm: 'የኋላ ድራም ፍሬን እና የእጅ ፍሬን።',
     sceneNodeId: 'cor_brk_rear_drum',
-    sources: [{ manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138' }],
+    sources: [{ manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138–140' }],
   },
   {
     id: 'cor_steer_rack',
@@ -427,7 +434,7 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     descriptionEn: 'Integral-type rack & pinion power steering gear.',
     descriptionAm: 'ራክ እና ፒኒየን ፓወር ስቲሪንግ።',
     sceneNodeId: 'cor_steer_rack',
-    sources: [{ manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138' }],
+    sources: [{ manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138–140' }],
   },
   {
     id: 'cor_abs_ecu',
@@ -472,7 +479,7 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     descriptionEn: 'Brake proportioning valve fitted on vehicles without ABS.',
     descriptionAm: 'ABS ለሌላቸው መኪኖች የሚገጠም የፍሬን ግፊት መቆጣጠሪያ ቫልቭ።',
     sceneNodeId: 'cor_noabs_prop_valve',
-    sources: [{ manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138' }],
+    sources: [{ manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138–140' }],
   },
   {
     id: 'cor_opt_moonroof',
@@ -487,8 +494,9 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     descriptionAm: 'አማራጭ የጣሪያ መስኮት (Moon Roof)።',
     sceneNodeId: 'cor_opt_moonroof',
     sources: [
-      { manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138' },
-      { manualId: 'EWD533U', pdfFilename: '20 relay locations.pdf', printedPage: '20' },
+      { manualId: 'EWD533U', pdfFilename: 'Major Technical Specifications.pdf', printedPage: '138–140' },
+      { manualId: 'EWD533U', pdfFilename: '140 moon roof.pdf', printedPage: '140–141' },
+      { manualId: 'EWD533U', pdfFilename: '32 part locations.pdf', printedPage: '37' },
     ],
   },
   {
@@ -513,9 +521,15 @@ export const COROLLA_COMPONENTS: CorollaComponentRecord[] = [
     transmission: 'Both',
     gradeGate: 'Base',
     status: 'Unverified',
-    descriptionEn: 'Unverified: RM1037U Section 05 - Diagnostics folder is empty (0 PDFs) in the supplied archive.',
-    descriptionAm: 'ያልተረጋገጠ፡ የምርመራ (05 - Diagnostics) ፋይሎች በማህደሩ ውስጥ የሉም።',
-    sources: [{ manualId: 'RM1037U', pdfFilename: '05 - Diagnostics (0 PDFs)', printedPage: 'Unverified' }],
+    descriptionEn: 'OBD-II / DTC diagnostics are outside the current verified Corolla workshop lesson scope.',
+    descriptionAm: 'የ OBD-II / DTC ምርመራ በአሁኑ የተረጋገጠ የኮሮላ ወርክሾፕ ትምህርት ወሰን ውጭ ነው።',
+    sources: [
+      {
+        manualId: 'RM1037U',
+        pdfFilename: '05 - Diagnostics (present in archive; outside current lesson scope)',
+        printedPage: 'Not in current scope',
+      },
+    ],
   },
 ];
 
@@ -546,7 +560,7 @@ export function getUnavailableReason(
   config: CorollaVehicleConfig,
 ): string | null {
   if (item.status === 'Unverified') {
-    return 'Unverified: RM1037U 05 - Diagnostics contains 0 PDFs.';
+    return 'Outside the current verified Corolla workshop lesson scope.';
   }
   if (item.transmission !== 'Both' && item.transmission !== config.transmission) {
     return `Requires ${item.transmission} transaxle (currently ${config.transmission}).`;

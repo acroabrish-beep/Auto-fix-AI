@@ -440,3 +440,74 @@ test('diagnostic-ai entrypoint does not leak upstream provider error details', a
   assert.match(responses[0].body.error, /temporarily unavailable/);
   assert.ok(!JSON.stringify(responses[0].body).includes('sensitive-provider-error'));
 });
+
+test('runDiagnostic classifies Gemini HTTP 503 as an external capacity failure', async () => {
+  await assert.rejects(
+    () =>
+      runDiagnostic(
+        { description: 'Engine noise' },
+        {
+          geminiApiKey: 'test-gemini-key',
+          fetchImpl: async () => ({
+            ok: false,
+            status: 503,
+            async json() {
+              return { error: { message: 'provider-capacity-secret' } };
+            },
+          }),
+        }
+      ),
+    (error) =>
+      error instanceof DiagnosticAIError &&
+      error.statusCode === 503 &&
+      error.code === 'ai_provider_capacity' &&
+      /capacity \(HTTP 503\)/.test(error.message) &&
+      !error.message.includes('provider-capacity-secret')
+  );
+});
+
+test('diagnostic-ai entrypoint preserves the 503 capacity classification', async () => {
+  const { context, responses, errors } = createEntrypointHarness(
+    { error: { message: 'sensitive-provider-error' } },
+    { ok: false, status: 503 }
+  );
+
+  await handler(context);
+
+  assert.equal(responses.length, 1);
+  assert.equal(responses[0].status, 503);
+  assert.match(responses[0].body.error, /capacity \(HTTP 503\)/);
+  assert.ok(errors.some((entry) => entry.includes('ai_provider_capacity')));
+  assert.ok(!JSON.stringify(responses[0].body).includes('sensitive-provider-error'));
+});
+
+test('diagnostic-ai entrypoint accepts a verified body JWT when the header is absent', async () => {
+  const { context, responses } = createEntrypointHarness({
+    candidates: [
+      {
+        content: { parts: [{ text: JSON.stringify(validDiagnostic()) }] },
+        finishReason: 'STOP',
+      },
+    ],
+  });
+  const originalBody = JSON.parse(context.req.body);
+  context.req.headers = {};
+  context.req.body = JSON.stringify({ ...originalBody, jwt: 'verified-body-jwt' });
+
+  await handler(context);
+
+  assert.equal(responses.length, 1);
+  assert.equal(responses[0].status, 200);
+  assert.deepEqual(responses[0].body, validDiagnostic());
+});
+
+test('diagnostic-ai entrypoint still rejects requests with no verified token', async () => {
+  const { context, responses, fetchCalls } = createEntrypointHarness({ candidates: [] });
+  context.req.headers = {};
+
+  await handler(context);
+
+  assert.equal(responses.length, 1);
+  assert.equal(responses[0].status, 401);
+  assert.equal(fetchCalls.length, 0);
+});

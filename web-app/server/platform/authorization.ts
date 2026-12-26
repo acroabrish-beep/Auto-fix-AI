@@ -86,6 +86,29 @@ export async function authorize(
     return deny(401, 'unauthenticated', 'Authentication required.');
   }
 
+  // --- Profile status & authorization check ---
+  // A privileged operation must not be permitted for suspended, disabled,
+  // or inactive profiles, and a missing profile must also be rejected.
+  // Profiles without an explicit status (undefined) are treated as active.
+  const profile = await store.getProfileByUserId(actor.userId);
+  if (!profile) {
+    return deny(403, 'profile_missing', 'User profile not found.');
+  }
+  const badStatuses = new Set(['suspended', 'disabled', 'inactive']);
+  const status = profile.status;
+  if (status !== undefined && badStatuses.has(status)) {
+    if (profile.status === 'suspended') {
+      return deny(403, 'profile_suspended', 'Your account is suspended.');
+    }
+    if (profile.status === 'disabled') {
+      return deny(403, 'profile_disabled', 'Your account is disabled.');
+    }
+    if (profile.status === 'inactive') {
+      return deny(403, 'profile_inactive', 'Your account is inactive.');
+    }
+  }
+  // Any other status (including undefined / 'active') is allowed.
+
   if (action === 'service_request:create') {
     if (resource.type !== 'vehicle') {
       return deny(403, 'invalid_resource', FORBIDDEN_MESSAGE);
@@ -171,15 +194,17 @@ export async function authorize(
       : null;
 
   const memberships = await store.listMembershipsByUser(actor.userId);
-  const activeMembership = activeGarageOrganization
-    ? memberships.find((membership) =>
+  const activeMemberships = activeGarageOrganization
+    ? memberships.filter((membership) =>
         isActiveMembership(membership, activeGarageOrganization.$id),
       )
-    : undefined;
+    : [];
 
-  const isGarageOwner = activeMembership?.role === 'garage_owner';
+  const isGarageOwner = activeMemberships.some(
+    (membership) => membership.role === 'garage_owner',
+  );
   const isAssignedMechanic =
-    activeMembership?.role === 'mechanic' &&
+    activeMemberships.some((membership) => membership.role === 'mechanic') &&
     typeof request.assignedMechanicId === 'string' &&
     request.assignedMechanicId.length > 0 &&
     request.assignedMechanicId === actor.userId;
