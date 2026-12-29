@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
+
+const routeGuard = vi.hoisted(() => ({ allow: true }));
 
 vi.mock('./components/layout/Navbar', () => ({ Navbar: () => null }));
 vi.mock('./components/layout/Footer', () => ({ Footer: () => null }));
@@ -16,9 +18,31 @@ vi.mock('./sections/DiagnosticPreview', () => ({ DiagnosticPreview: () => null }
 vi.mock('./sections/Impact', () => ({ Impact: () => null }));
 vi.mock('./sections/CTA', () => ({ CTA: () => null }));
 
-vi.mock('./components/auth/ProtectedRoute', () => ({
-  ProtectedRoute: ({ children }: { children?: ReactNode }) => children,
-}));
+vi.mock('./components/auth/ProtectedRoute', async () => {
+  const React = await import('react');
+  return {
+    ProtectedRoute: ({ children }: { children?: ReactNode }) =>
+      routeGuard.allow
+        ? children
+        : React.createElement(
+            'div',
+            { 'data-testid': 'protected-route-blocked' },
+            'Login required',
+          ),
+  };
+});
+
+vi.mock('./pages/diagnostics/Corolla2004Diagnostics', async () => {
+  const React = await import('react');
+  return {
+    default: () =>
+      React.createElement(
+        'div',
+        { 'data-testid': 'corolla-diagnostics' },
+        'Toyota Corolla diagnostic workbench',
+      ),
+  };
+});
 
 vi.mock('./workshop/WorkshopPage', async () => {
   const React = await import('react');
@@ -51,6 +75,10 @@ function visit(path: string) {
   return render(<App />);
 }
 
+beforeEach(() => {
+  routeGuard.allow = true;
+});
+
 afterEach(() => {
   cleanup();
   window.history.pushState({}, '', '/');
@@ -81,5 +109,19 @@ describe('workshop routes', () => {
     visit('/workshops');
     expect(await screen.findByTestId('workshop-selector')).toBeTruthy();
     expect(window.location.pathname).toBe('/workshops');
+  });
+
+  it('serves the protected Corolla diagnostics workbench at /workshop/corolla-2004/diagnostics', async () => {
+    visit('/workshop/corolla-2004/diagnostics?scenario=misfire_cyl1');
+    expect(await screen.findByTestId('corolla-diagnostics')).toBeTruthy();
+    expect(screen.queryByTestId('vitz-workshop')).toBeNull();
+    expect(window.location.pathname).toBe('/workshop/corolla-2004/diagnostics');
+  });
+
+  it('blocks the Corolla diagnostics workbench when the route guard denies access', async () => {
+    routeGuard.allow = false;
+    visit('/workshop/corolla-2004/diagnostics?scenario=misfire_cyl1');
+    expect(await screen.findByTestId('protected-route-blocked')).toBeTruthy();
+    expect(screen.queryByTestId('corolla-diagnostics')).toBeNull();
   });
 });

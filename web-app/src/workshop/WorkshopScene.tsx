@@ -20,7 +20,6 @@ import {
   isSoftwareWebGL,
   type EnvironmentBundle,
 } from './scene/textures';
-import { WorkshopAudio } from './scene/audio';
 import { buildElectricalHarness, type HarnessHandles } from './scene/electricalHarness';
 import { buildEngineAssembly, type EngineAssemblyHandles } from './scene/engineAssembly';
 import { buildVitzExteriorDetails } from './scene/vitzDetails';
@@ -51,8 +50,6 @@ export interface WorkshopSceneProps {
   fanSpeedPct?: number;
   /** True while the oil-change practical is draining oil. */
   oilDraining?: boolean;
-  /** Mute the procedural engine/relay audio. */
-  audioEnabled?: boolean;
   /** Drives the four-stroke piston/valve/crankshaft animation. */
   engineRunning: boolean;
   /** Low-beam headlights, modelled with emissive lenses and a soft ground glow. */
@@ -107,14 +104,12 @@ interface SceneHandles {
   coolantC: number;
   fanSpeedPct: number;
   oilDraining: boolean;
-  audioEnabled: boolean;
   electrical: ElectricalSnapshot;
   electricalKey: string;
   gauge: GaugeClusterTexture | null;
   gaugeTimer: number;
   engineAssembly: EngineAssemblyHandles;
   harness: HarnessHandles;
-  audio: WorkshopAudio;
   steering: THREE.Group | null;
   wheelMeshes: THREE.Group[];
   brakeDiscs: THREE.Mesh[];
@@ -181,7 +176,6 @@ export default function WorkshopScene({
   coolantC = 28,
   fanSpeedPct = 0,
   oilDraining = false,
-  audioEnabled = true,
   engineRunning,
   headlightsOn = false,
   hazardOn = false,
@@ -1819,9 +1813,6 @@ export default function WorkshopScene({
       partMeshes,
       onSelect: (partId) => selectRef.current(partId),
     });
-    const audio = new WorkshopAudio();
-    audio.setEnabled(audioEnabled);
-
     for (const meshes of partMeshes.values()) {
       for (const mesh of meshes) mesh.userData.basePosition = mesh.position.clone();
     }
@@ -1885,14 +1876,12 @@ export default function WorkshopScene({
       coolantC,
       fanSpeedPct,
       oilDraining,
-      audioEnabled,
       electrical,
       electricalKey,
       gauge,
       gaugeTimer: 0,
       engineAssembly,
       harness,
-      audio,
       steering: wheelSub,
       wheelMeshes: wheels,
       brakeDiscs,
@@ -2119,7 +2108,6 @@ export default function WorkshopScene({
     let crankAngle = 0;
     const clock = new THREE.Clock();
     const zeroOffset = { x: 0, y: 0, z: 0 };
-    let prevKeyState: KeyState = keyState;
     const animate = (): void => {
       handles.animationId = requestAnimationFrame(animate);
       const delta = Math.min(clock.getDelta(), 0.05);
@@ -2268,17 +2256,6 @@ export default function WorkshopScene({
         });
       }
 
-      if (prevKeyState !== key) {
-        prevKeyState = key;
-        handles.audio.relayClick();
-      }
-      handles.audio.update({
-        keyState: key,
-        rpm: running ? targetRpm : 0,
-        misfire: handles.vitzFault === 'faulty_coil_2',
-        enabled: handles.audioEnabled,
-      });
-
       const blink = handles.hazardOn
         ? Math.sin(elapsed * 10) > 0
           ? 2.3
@@ -2298,14 +2275,10 @@ export default function WorkshopScene({
     };
     animate();
 
-    const unlockAudio = (): void => audio.unlock();
-    window.addEventListener('pointerdown', unlockAudio);
-
     return () => {
       disposed = true;
       cancelAnimationFrame(handles.animationId);
       sceneRef.current = null;
-      window.removeEventListener('pointerdown', unlockAudio);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
@@ -2316,7 +2289,6 @@ export default function WorkshopScene({
       window.removeEventListener('resize', handleResize);
       resizeObserver?.disconnect();
       labels.dispose();
-      handles.audio.dispose();
 
       // Collect every GPU-backed resource reachable from the scene once.
       // Geometries, materials and textures are shared across meshes, helpers
@@ -2443,7 +2415,6 @@ export default function WorkshopScene({
     const handles = sceneRef.current;
     if (!handles) return;
     handles.keyState = keyState;
-    handles.audio.unlock();
   }, [keyState]);
 
   useEffect(() => {
@@ -2470,13 +2441,6 @@ export default function WorkshopScene({
     if (!handles) return;
     handles.oilDraining = oilDraining;
   }, [oilDraining]);
-
-  useEffect(() => {
-    const handles = sceneRef.current;
-    if (!handles) return;
-    handles.audioEnabled = audioEnabled;
-    handles.audio.setEnabled(audioEnabled);
-  }, [audioEnabled]);
 
   useEffect(() => {
     const handles = sceneRef.current;

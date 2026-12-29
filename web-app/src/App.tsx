@@ -94,6 +94,7 @@ const WorkshopSelectorPage = React.lazy(() => import('./workshop/WorkshopSelecto
 const CorollaWorkshopPage = React.lazy(() => import('./workshop/corolla/CorollaWorkshopPage'));
 const CampusDashboard = React.lazy(() => import('./pages/campus/CampusDashboard'));
 const CampusTutor = React.lazy(() => import('./pages/campus/CampusTutor'));
+const Corolla2004Diagnostics = React.lazy(() => import('./pages/diagnostics/Corolla2004Diagnostics'));
 const CampusWorkshop = React.lazy(() => import('./pages/campus/CampusWorkshop'));
 
 function RouteFallback() {
@@ -258,6 +259,22 @@ function App() {
                 }
               >
                 <CorollaWorkshopPage />
+              </React.Suspense>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/workshop/corolla-2004/diagnostics"
+          element={
+            <ProtectedRoute>
+              <React.Suspense
+                fallback={
+                  <div className="flex min-h-screen items-center justify-center bg-[#070d14] text-sm text-slate-300">
+                    Loading Corolla Diagnostic Workbench
+                  </div>
+                }
+              >
+                <Corolla2004Diagnostics />
               </React.Suspense>
             </ProtectedRoute>
           }

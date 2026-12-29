@@ -117,6 +117,26 @@ import {
 import { isWebGLAvailable } from './webgl';
 import { toggleHiddenPart } from './sceneControls';
 import { toggleWorkshopFullscreen } from './fullscreen';
+import { useVitzAudio } from './useEngineAudio';
+import {
+  VITZ_DASHBOARD_CONFIG,
+  computeDashboardState,
+  type DashboardKeyState,
+} from './instrumentation/dashboardModel';
+import { DashboardCluster } from './instrumentation/DashboardCluster';
+import { EngineAudioControls } from './instrumentation/EngineAudioControls';
+import { DiagnosticSystemPanel } from './instrumentation/DiagnosticSystemPanel';
+import {
+  VITZ_DIAGNOSTIC_VEHICLE,
+  buildDiagnosticReport,
+  createFreezeFrame,
+  type DiagnosticFreezeFrame,
+} from './instrumentation/diagnosticSystem';
+import {
+  VitzDashboardPanel,
+  VitzOscilloscopePanel,
+  VitzSensorsPanel,
+} from './vitz/VitzDashboardPanel';
 
 const WorkshopScene = React.lazy(() => import('./WorkshopScene'));
 const GuidedWorkshopPanel = React.lazy(() =>
@@ -141,7 +161,18 @@ const SERVICEABLE_ENGINE_PARTS = new Set<WorkshopPartId>([
   'valves',
 ]);
 
-type WorkshopMode = 'explore' | 'guided' | 'training' | 'inspect' | 'oil' | 'diagnostics' | 'multimeter' | 'dzire';
+type WorkshopMode =
+  | 'explore'
+  | 'guided'
+  | 'training'
+  | 'inspect'
+  | 'oil'
+  | 'diagnostics'
+  | 'multimeter'
+  | 'dashboard'
+  | 'oscilloscope'
+  | 'sensors'
+  | 'dzire';
 
 const MODES: Array<{ id: WorkshopMode; label: string; icon: React.ReactNode }> = [
   { id: 'explore', label: 'Explore', icon: <Eye className="h-4 w-4" /> },
@@ -151,6 +182,9 @@ const MODES: Array<{ id: WorkshopMode; label: string; icon: React.ReactNode }> =
   { id: 'oil', label: 'Oil change', icon: <Droplets className="h-4 w-4" /> },
   { id: 'diagnostics', label: 'Diagnostics', icon: <Gauge className="h-4 w-4" /> },
   { id: 'multimeter', label: 'Multimeter', icon: <Zap className="h-4 w-4" /> },
+  { id: 'dashboard', label: 'Dashboard', icon: <Gauge className="h-4 w-4" /> },
+  { id: 'oscilloscope', label: 'Oscilloscope', icon: <ScanLine className="h-4 w-4" /> },
+  { id: 'sensors', label: 'Sensors', icon: <CircleDot className="h-4 w-4" /> },
   { id: 'dzire', label: 'Dzire Lab', icon: <ScanLine className="h-4 w-4" /> },
 ];
 
@@ -391,8 +425,13 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
   const [headlightsOn, setHeadlightsOn] = useState(false);
   const [hazardOn, setHazardOn] = useState(false);
   const [sceneMode, setSceneMode] = useState<SceneViewMode>('normal');
-  const [audioEnabled, setAudioEnabled] = useState(true);
   const [hudCollapsed, setHudCollapsed] = useState(false);
+  const [diagnosticFreezeFrame, setDiagnosticFreezeFrame] = useState<DiagnosticFreezeFrame | null>(
+    null,
+  );
+  const [dashboardBulbCheck, setDashboardBulbCheck] = useState(true);
+  const [shutdownActive, setShutdownActive] = useState(false);
+  const previousKeyStateRef = useRef<KeyState>('off');
 
   const [meterMode, setMeterMode] = useState<MeterMode>('dc_voltage');
   const [activeProbe, setActiveProbe] = useState<'red' | 'black' | null>(null);
@@ -436,6 +475,54 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
     [keyState, throttlePct, vitzFault, simSeconds],
   );
   const vitzFaultName = vitzFaultLabel(vitzFault, langCode === 'am' ? 'am' : 'en');
+  const vitzDashboardKeyState: DashboardKeyState =
+    keyState === 'off' && shutdownActive
+      ? 'shutdown'
+      : keyState === 'acc'
+        ? 'ignition_on'
+        : keyState === 'running' && vitzTelemetry.rpm <= 0
+          ? 'stalled'
+          : keyState;
+  const vitzDashboardState = useMemo(
+    () =>
+      computeDashboardState({
+        config: VITZ_DASHBOARD_CONFIG,
+        keyState: vitzDashboardKeyState,
+        rpm: vitzTelemetry.rpm,
+        throttlePct,
+        coolantC: vitzTelemetry.coolantC,
+        batteryV: vitzTelemetry.batteryV,
+        fuelPct: 62,
+        batteryWarning:
+          vitzFault === 'weak_battery' ||
+          vitzFault === 'main_fuse_blown' ||
+          vitzFault === 'loose_ground' ||
+          vitzFault === 'alternator_overcharge',
+        checkEngine: vitzFault !== 'healthy' && keyState !== 'off',
+        coolantWarning: vitzFault === 'stuck_thermostat',
+        bulbCheck: dashboardBulbCheck,
+        faultLabel: vitzFault === 'healthy' ? undefined : vitzFaultName,
+      }),
+    [
+      vitzDashboardKeyState,
+      vitzTelemetry.rpm,
+      vitzTelemetry.coolantC,
+      vitzTelemetry.batteryV,
+      throttlePct,
+      vitzFault,
+      keyState,
+      dashboardBulbCheck,
+      vitzFaultName,
+    ],
+  );
+  const vitzAudioKeyState = vitzDashboardState.keyState === 'shutdown' ? 'off' : vitzDashboardState.keyState;
+  const vitzAudio = useVitzAudio({
+    keyState: vitzAudioKeyState,
+    rpm: vitzTelemetry.rpm,
+    throttlePct,
+    faultActive: vitzFault !== 'healthy',
+    misfire: vitzTelemetry.misfire,
+  });
   const diagnosticsActive = mode === 'diagnostics';
   const displayBatteryV = diagnosticsActive ? vitzTelemetry.batteryV : battery;
   const displayBatteryWarning = diagnosticsActive
@@ -456,6 +543,37 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
   );
   const oilDraining =
     mode === 'oil' && !oilState.completed && OIL_CHANGE_STEPS[oilState.stepIndex]?.id === 'drain-oil';
+  // Warning-lamp self-check runs briefly when the simulated key moves to ACC/ON.
+  useEffect(() => {
+    if (keyState !== 'acc') return;
+    setDashboardBulbCheck(true);
+    const timer = window.setTimeout(() => setDashboardBulbCheck(false), 1600);
+    return () => window.clearTimeout(timer);
+  }, [keyState]);
+
+  // Holding the starter briefly gives a visible/audible cranking phase for the Vitz.
+  useEffect(() => {
+    if (keyState !== 'cranking') return;
+    const outcome = startFeedback?.outcome;
+    const timer = window.setTimeout(() => {
+      setKeyState(outcome === 'started' || outcome === 'started_with_warning' ? 'running' : 'off');
+    }, 850);
+    return () => window.clearTimeout(timer);
+  }, [keyState, startFeedback]);
+
+  // Show a brief SHUTDOWN state after the running engine is keyed OFF.
+  useEffect(() => {
+    const previous = previousKeyStateRef.current;
+    previousKeyStateRef.current = keyState;
+    if (keyState === 'off' && (previous === 'running' || previous === 'cranking')) {
+      setShutdownActive(true);
+      const timer = window.setTimeout(() => setShutdownActive(false), 1800);
+      return () => window.clearTimeout(timer);
+    }
+    if (keyState !== 'off') setShutdownActive(false);
+    return undefined;
+  }, [keyState]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'h' && event.key !== 'H') return;
@@ -765,6 +883,11 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
       setCameraView('interior');
       setOpenHood(false);
       setXray(false);
+    } else if (next === 'dashboard' || next === 'oscilloscope' || next === 'sensors') {
+      setCameraView('engine');
+      setOpenHood(true);
+      setXray(false);
+      if (next === 'sensors') setActiveSystem('engine');
     } else if (next === 'guided') {
       setCameraView('engine');
       setOpenHood(true);
@@ -916,6 +1039,42 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
     const next = event.target.value as VitzFaultId;
     setVitzFault(next);
     setStartFeedback(null);
+    if (next === 'healthy') {
+      setDiagnosticFreezeFrame(null);
+    } else {
+      // Capture a freeze-frame-style snapshot when the simulated fault is selected.
+      const nextTelemetry = computeVitzTelemetry({
+        engineOn: keyState === 'running',
+        throttlePct,
+        fault: next,
+        secondsSinceStart: simSeconds,
+      });
+      const nextKeyState: DashboardKeyState =
+        keyState === 'acc'
+          ? 'ignition_on'
+          : keyState === 'running' && nextTelemetry.rpm <= 0
+            ? 'stalled'
+            : keyState;
+      const nextDashboard = computeDashboardState({
+        config: VITZ_DASHBOARD_CONFIG,
+        keyState: nextKeyState,
+        rpm: nextTelemetry.rpm,
+        throttlePct,
+        coolantC: nextTelemetry.coolantC,
+        batteryV: nextTelemetry.batteryV,
+        fuelPct: 62,
+      });
+      setDiagnosticFreezeFrame(
+        createFreezeFrame({
+          keyStateLabel: nextDashboard.engineStateLabel,
+          rpm: nextTelemetry.rpm,
+          coolantC: nextTelemetry.coolantC,
+          batteryV: nextTelemetry.batteryV,
+          throttlePct,
+          faultLabel: vitzFaultLabel(next, 'en'),
+        }),
+      );
+    }
     const definition = VITZ_FAULTS[next];
     if (definition?.dtc) {
       setStoredCodes((previous) => addStoredFaultCode(previous, next));
@@ -959,6 +1118,47 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
       setStoredCodes(result.remainingCodes);
       setScanResult([]);
     }
+  };
+
+  const focusVitzPart = (partId: WorkshopPartId): void => {
+    handleSelectPart(partId, 'list');
+    setOpenHood(true);
+    setCameraView('engine');
+    setXray(false);
+    setFocusCameraTrigger((value) => value + 1);
+  };
+
+  const showVitzHarnessForSensor = (): void => {
+    handleSelectPart('mainHarness', 'list');
+    setSceneMode('wire');
+    setXray(false);
+    setOpenHood(true);
+    setCameraView('engine');
+    setFocusCameraTrigger((value) => value + 1);
+  };
+
+  const handleVitzKeySelect = (state: KeyState): void => {
+    if (state === 'cranking') {
+      const attempt = attemptEngineStart(scenario);
+      setStartFeedback(attempt);
+      setKeyState('cranking');
+      return;
+    }
+    setStartFeedback(null);
+    setKeyState(state);
+  };
+
+  const clearDiagnosticSystemFault = (): void => {
+    setVitzFault('healthy');
+    setStartFeedback(null);
+    setDiagnosticFreezeFrame(null);
+    setStoredCodes([]);
+    setScanResult(null);
+    setScanMessage({
+      tone: 'ok',
+      en: 'Simulated diagnostic fault and DTCs cleared in the workshop simulation only — no vehicle ECU was modified.',
+      am: 'የተመሰለ የምርመራ ብልሽት እና ኮዶች በሥልጠናው ማስመሰያ ውስጥ ብቻ ተሰርዘዋል።',
+    });
   };
 
   const renderLeftPanel = (): React.ReactNode => (
@@ -1205,7 +1405,6 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
                 diagnosticsActive ? vitzTelemetry.fanSpeedPct : keyState === 'running' ? 40 : 0
               }
               oilDraining={oilDraining}
-              audioEnabled={audioEnabled}
               engineRunning={keyState === 'running'}
               headlightsOn={headlightsOn}
               hazardOn={hazardOn}
@@ -1347,19 +1546,6 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
                 {label}
               </button>
             ))}
-            <button
-              type="button"
-              aria-pressed={audioEnabled}
-              aria-label={audioEnabled ? 'Mute engine audio' : 'Enable engine audio'}
-              onClick={() => setAudioEnabled((v) => !v)}
-              className={`min-h-[30px] touch-manipulation rounded-lg border px-2 py-1 text-[10px] font-semibold ${
-                audioEnabled
-                  ? 'border-emerald-400/40 bg-emerald-400/10 text-emerald-200'
-                  : 'border-white/10 bg-black/40 text-slate-400 hover:bg-black/60'
-              }`}
-            >
-              {audioEnabled ? 'Audio on' : 'Audio muted'}
-            </button>
             <span className="ml-1 rounded-full border border-emerald-400/25 bg-black/60 px-2 py-0.5 font-mono text-[8px] text-emerald-200 sm:text-[9px]">
               SIM · {sceneElectrical.batteryV.toFixed(1)} V · start{' '}
               {sceneElectrical.starterCurrentA.toFixed(0)} A · alt{' '}
@@ -2064,6 +2250,14 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
       coolant_temp: 'Coolant temp',
     };
     const faultCodes = vitzTelemetry.dtcs;
+    const diagnosticReport = buildDiagnosticReport({
+      vehicle: 'vitz',
+      vehicleInfo: VITZ_DIAGNOSTIC_VEHICLE,
+      fault: vitzFault,
+      faultLabel: vitzFaultName,
+      keyState,
+      freezeFrame: diagnosticFreezeFrame,
+    });
     const scanMessageTone =
       scanMessage?.tone === 'ok'
         ? 'border-emerald-400/20 bg-emerald-400/10 text-emerald-200'
@@ -2121,20 +2315,9 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
             <button
               key={state}
               type="button"
-              onClick={() => {
-                if (state === 'cranking') {
-                  const attempt = attemptEngineStart(scenario);
-                  setStartFeedback(attempt);
-                  setKeyState(
-                    attempt.outcome === 'started' || attempt.outcome === 'started_with_warning'
-                      ? 'running'
-                      : 'off',
-                  );
-                  return;
-                }
-                setStartFeedback(null);
-                setKeyState(state);
-              }}
+              data-testid={`vitz-diag-key-${state}`}
+              aria-pressed={keyState === state}
+              onClick={() => handleVitzKeySelect(state)}
               className={`rounded-lg border px-1 py-2 text-[9px] font-bold ${
                 keyState === state
                   ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-200'
@@ -2391,6 +2574,15 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
               {langCode === 'am' ? scanMessage.am : scanMessage.en}
             </p>
           )}
+        </div>
+
+        <div className="mt-3" data-testid="vitz-diagnostic-system">
+          <DiagnosticSystemPanel
+            report={diagnosticReport}
+            keyStateLabel={KEY_STATE_LABELS[keyState]}
+            onClearFault={clearDiagnosticSystemFault}
+            testIdPrefix="vitz-diag"
+          />
         </div>
 
         <details className="mt-3 rounded-xl border border-white/10 bg-white/[0.02] p-3">
@@ -2813,6 +3005,55 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
     if (mode === 'inspect') return renderInspectPanel();
     if (mode === 'diagnostics') return renderDiagnosticsPanel();
     if (mode === 'multimeter') return renderMultimeterPanel();
+    if (mode === 'dashboard') {
+      return (
+        <div className="rounded-2xl border border-white/10 bg-[#0b1520] p-4">
+          <VitzDashboardPanel
+            dashboardState={vitzDashboardState}
+            audio={vitzAudio}
+            keyState={keyState}
+            onSelectKey={handleVitzKeySelect}
+            throttlePct={throttlePct}
+            onSetThrottlePct={setThrottlePct}
+          />
+        </div>
+      );
+    }
+    if (mode === 'oscilloscope') {
+      return (
+        <div className="rounded-2xl border border-white/10 bg-[#0b1520] p-4">
+          <VitzOscilloscopePanel
+            keyState={keyState}
+            rpm={vitzTelemetry.rpm}
+            throttlePct={throttlePct}
+            coolantC={vitzTelemetry.coolantC}
+            fault={vitzFault}
+            selectedPart={selectedPart}
+            onSelectPart={(partId) => handleSelectPart(partId, 'list')}
+            onFocusPart={focusVitzPart}
+            onShowHarness={showVitzHarnessForSensor}
+            onOpenSensors={() => changeMode('sensors')}
+            onSelectKey={handleVitzKeySelect}
+            onSetThrottlePct={setThrottlePct}
+          />
+        </div>
+      );
+    }
+    if (mode === 'sensors') {
+      return (
+        <div className="rounded-2xl border border-white/10 bg-[#0b1520] p-4">
+          <VitzSensorsPanel
+            selectedPart={selectedPart}
+            fault={vitzFault}
+            keyState={keyState}
+            onSelectPart={(partId) => handleSelectPart(partId, 'list')}
+            onFocusPart={focusVitzPart}
+            onShowHarness={showVitzHarnessForSensor}
+            onOpenScope={() => changeMode('oscilloscope')}
+          />
+        </div>
+      );
+    }
     if (mode === 'dzire') {
       return (
         <Suspense
@@ -2954,6 +3195,20 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
         {renderLeftPanel()}
         {renderCenterPanel()}
         <aside className="order-3 flex min-h-0 flex-col gap-3 overflow-y-auto xl:h-full">
+          <div className="shrink-0 space-y-2" data-testid="vitz-fixed-instrument-bar">
+            <DashboardCluster
+              state={vitzDashboardState}
+              variant="strip"
+              testIdPrefix="vitz-overlay"
+            />
+            <EngineAudioControls
+              audio={vitzAudio}
+              rpm={vitzDashboardState.rpm}
+              keyStateLabel={vitzDashboardState.engineStateLabel}
+              testIdPrefix="vitz-audio-bar"
+              compact
+            />
+          </div>
           {renderDetailsPanel()}
           {renderTaskPanel()}
         </aside>
