@@ -12,13 +12,38 @@
  * the verified server-side profile, never from request payload.
  */
 
-const endpoint = (process.env.APPWRITE_ENDPOINT || 'https://fra.cloud.appwrite.io/v1').replace(/\/+$/, '');
-const projectId = process.env.APPWRITE_PROJECT_ID;
-const apiKey = process.env.APPWRITE_API_KEY;
-const databaseId = process.env.APPWRITE_DATABASE_ID || 'autofix-ai-db';
+// Environment isolation: APP_ENV=staging requires STAGING_APPWRITE_* values
+// and never falls back to production/legacy APPWRITE_* values or defaults.
+const APP_ENV = (process.env.APP_ENV || '').trim().toLowerCase();
+const IS_STAGING = APP_ENV === 'staging';
+function requiredStagingEnv(name) {
+  const value = (process.env[name] || '').trim();
+  if (!value) throw new Error(`Missing required staging environment variable: ${name}.`);
+  return value;
+}
+const endpoint = (IS_STAGING
+  ? requiredStagingEnv('STAGING_APPWRITE_ENDPOINT')
+  : process.env.APPWRITE_ENDPOINT || 'https://fra.cloud.appwrite.io/v1').replace(/\/+$/, '');
+const projectId = IS_STAGING
+  ? requiredStagingEnv('STAGING_APPWRITE_PROJECT_ID')
+  : process.env.APPWRITE_PROJECT_ID;
+const apiKey = IS_STAGING
+  ? requiredStagingEnv('STAGING_APPWRITE_API_KEY')
+  : process.env.APPWRITE_API_KEY;
+const databaseId = IS_STAGING
+  ? requiredStagingEnv('STAGING_APPWRITE_DATABASE_ID')
+  : process.env.APPWRITE_DATABASE_ID || 'autofix-ai-db';
+const INACTIVE_PROFILE_STATUSES = new Set(['suspended', 'disabled', 'inactive']);
+
+function httpError(message, statusCode = 400) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
 
 function queryEqual(field, value) {
-  return encodeURIComponent(`equal("${field}","${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}")`);
+  const values = Array.isArray(value) ? value.map((item) => String(item)) : [String(value)];
+  return encodeURIComponent(JSON.stringify({ method: 'equal', attribute: field, values }));
 }
 
 async function appwriteRequest(path, options = {}) {
@@ -49,16 +74,27 @@ async function appwriteRequest(path, options = {}) {
   }
 
   if (!response.ok) {
-    throw new Error(data?.message || `Appwrite request failed (${response.status}).`);
+    const requestError = new Error(
+      data?.message || `Appwrite request failed (${response.status}).`
+    );
+    requestError.statusCode =
+      response.status >= 400 && response.status < 500 ? response.status : 502;
+    throw requestError;
   }
 
   return data;
 }
 
-async function verifyCaller(req) {
-  const jwt = req.headers?.['x-appwrite-user-jwt'];
+async function verifyCaller(req, bodyJwt) {
+  const headerJwt = req.headers?.['x-appwrite-user-jwt'];
+  const jwt =
+    typeof headerJwt === 'string' && headerJwt.trim()
+      ? headerJwt.trim()
+      : typeof bodyJwt === 'string'
+        ? bodyJwt.trim()
+        : '';
 
-  if (typeof jwt !== 'string' || !jwt.trim() || !projectId) {
+  if (!jwt || !projectId) {
     return null;
   }
 
@@ -130,9 +166,7 @@ async function listDepartmentEngagement(actor) {
   // learning_progress has no department field.
   // Query only verified student user IDs from this department.
   const ids = [...userIds];
-  const userIdQuery = encodeURIComponent(
-    `equal("userId",${JSON.stringify(ids)})`
-  );
+  const userIdQuery = queryEqual('userId', ids);
 
   const path =
     `/databases/${databaseId}/collections/learning_progress/documents` +
@@ -267,16 +301,49 @@ async function getDepartmentAttendanceSummary(actor, payload = {}) {
     cappedAt: 1000,
   };
 }
+async function assertCourseInDepartment(courseId, actor) {
+  let course;
+  try {
+    course = await appwriteRequest(
+      `/databases/${databaseId}/collections/learning_modules/documents/${encodeURIComponent(courseId)}`
+    );
+  } catch {
+    throw httpError('Course not found.', 404);
+  }
+  if (!course || !course.programId) {
+    throw httpError('Course is not linked to a program.', 403);
+  }
+
+  let program;
+  try {
+    program = await appwriteRequest(
+      `/databases/${databaseId}/collections/programs/documents/${encodeURIComponent(course.programId)}`
+    );
+  } catch {
+    throw httpError('Course program could not be verified.', 403);
+  }
+
+  if (program.institutionId !== actor.institutionId) {
+    throw httpError('Course belongs to a different institution.', 403);
+  }
+  // Ambiguous ownership is denied by default: the program must explicitly
+  // belong to the caller's department.
+  if (!program.departmentId || program.departmentId !== actor.departmentId) {
+    throw httpError('Course belongs to a different department.', 403);
+  }
+  return courseId;
+}
+
 async function createInstructorAssignment(actor, payload, actorId) {
   const instructorId = typeof payload.instructorId === 'string' ? payload.instructorId.trim() : '';
   const title = typeof payload.title === 'string' ? payload.title.trim() : '';
 
   if (!instructorId || !title) {
-    throw new Error('instructorId and title are required.');
+    throw httpError('instructorId and title are required.', 400);
   }
 
   if (title.length > 160) {
-    throw new Error('Assignment title must be 160 characters or fewer.');
+    throw httpError('Assignment title must be 160 characters or fewer.', 400);
   }
 
   // Resolve the instructor from trusted database data.
@@ -288,13 +355,16 @@ async function createInstructorAssignment(actor, payload, actorId) {
     instructor.departmentId !== actor.departmentId ||
     instructor.institutionId !== actor.institutionId
   ) {
-    throw new Error('Instructor not found in your department.');
+    throw httpError('Instructor not found in your department.', 400);
   }
+
+  const rawCourseId = typeof payload.courseId === 'string' ? payload.courseId.trim() : '';
+  const courseId = rawCourseId ? await assertCourseInDepartment(rawCourseId, actor) : '';
 
   const data = {
     title,
     description: typeof payload.description === 'string' ? payload.description.slice(0, 4000) : '',
-    courseId: typeof payload.courseId === 'string' ? payload.courseId.trim() : '',
+    courseId,
     instructorId: instructor.userId,
     institutionId: actor.institutionId,
     departmentId: actor.departmentId,
@@ -355,7 +425,7 @@ export default async function ({ req, res, log, error }) {
     return res.json({ error: 'Invalid JSON payload.' }, 400);
   }
 
-  const actorId = await verifyCaller(req);
+  const actorId = await verifyCaller(req, body?.jwt);
 
   if (!actorId) {
     return res.json({ error: 'Authentication required or session expired.' }, 401);
@@ -366,6 +436,11 @@ export default async function ({ req, res, log, error }) {
 
     if (!actor || actor.role !== 'department_admin') {
       return res.json({ error: 'Department Admin access required.' }, 403);
+    }
+    const actorStatus =
+      typeof actor.status === 'string' ? actor.status.trim().toLowerCase() : '';
+    if (INACTIVE_PROFILE_STATUSES.has(actorStatus)) {
+      return res.json({ error: 'Your account is not active.' }, 403);
     }
 
     if (!actor.departmentId || !actor.institutionId) {
@@ -412,7 +487,11 @@ export default async function ({ req, res, log, error }) {
 
     return res.json({ success: true, data });
   } catch (err) {
+    const status = Number.isInteger(err?.statusCode) ? err.statusCode : 400;
     error(err?.message || 'Department action failed.');
-    return res.json({ error: err?.message || 'Department action failed.' }, 400);
+    if (status >= 400 && status < 500 && typeof err?.message === 'string' && err.message) {
+      return res.json({ error: err.message }, status);
+    }
+    return res.json({ error: 'Department action failed.' }, 500);
   }
 }

@@ -21,12 +21,33 @@
 
 import { randomUUID } from 'node:crypto';
 
-const endpoint = process.env.APPWRITE_ENDPOINT || 'https://fra.cloud.appwrite.io/v1';
-const projectId = process.env.APPWRITE_PROJECT_ID;
-const apiKey = process.env.APPWRITE_API_KEY;
-const databaseId = process.env.APPWRITE_DATABASE_ID || 'autofix-ai-db';
-const geminiApiKey = process.env.GEMINI_API_KEY || '';
-const geminiModel = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+// Environment isolation: APP_ENV=staging requires STAGING_* values and never
+// falls back to production/legacy APPWRITE_* / GEMINI_* values or defaults.
+const APP_ENV = (process.env.APP_ENV || '').trim().toLowerCase();
+const IS_STAGING = APP_ENV === 'staging';
+function requiredStagingEnv(name) {
+  const value = (process.env[name] || '').trim();
+  if (!value) throw new Error(`Missing required staging environment variable: ${name}.`);
+  return value;
+}
+const endpoint = IS_STAGING
+  ? requiredStagingEnv('STAGING_APPWRITE_ENDPOINT')
+  : process.env.APPWRITE_ENDPOINT || 'https://fra.cloud.appwrite.io/v1';
+const projectId = IS_STAGING
+  ? requiredStagingEnv('STAGING_APPWRITE_PROJECT_ID')
+  : process.env.APPWRITE_PROJECT_ID;
+const apiKey = IS_STAGING
+  ? requiredStagingEnv('STAGING_APPWRITE_API_KEY')
+  : process.env.APPWRITE_API_KEY;
+const databaseId = IS_STAGING
+  ? requiredStagingEnv('STAGING_APPWRITE_DATABASE_ID')
+  : process.env.APPWRITE_DATABASE_ID || 'autofix-ai-db';
+const geminiApiKey = IS_STAGING
+  ? requiredStagingEnv('STAGING_GEMINI_API_KEY')
+  : process.env.GEMINI_API_KEY || '';
+const geminiModel = IS_STAGING
+  ? (process.env.STAGING_GEMINI_MODEL || '').trim() || 'gemini-3.5-flash-lite'
+  : process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
 const COURSE_MATERIALS_BUCKET = 'course-materials';
 const MAX_MATERIAL_FILE_SIZE = 10 * 1024 * 1024;
@@ -96,6 +117,41 @@ const MANAGED_PROFILE_ROLES = {
   garage_admin: ['mechanic'],
 };
 
+// Standard role assignments allowed through admin actions. Global admin is
+// deliberately excluded: it is never granted through this pathway.
+export const ALLOWED_ROLE_ASSIGNMENTS = Object.freeze([
+  'tvet_admin',
+  'department_admin',
+  'instructor',
+  'student',
+  'garage_admin',
+  'mechanic',
+]);
+
+export const ALLOWED_INSTITUTION_STATUSES = Object.freeze(['active', 'suspended', 'disabled']);
+export const ALLOWED_INSTITUTION_COLLECTIONS = Object.freeze(['schools', 'garages']);
+export const ALLOWED_APPLICATION_TYPES = Object.freeze(['school', 'garage']);
+
+const INACTIVE_PROFILE_STATUSES = new Set(['suspended', 'disabled', 'inactive']);
+
+export function isAllowedRoleAssignment(role) {
+  return typeof role === 'string' && ALLOWED_ROLE_ASSIGNMENTS.includes(role);
+}
+
+export function isAllowedInstitutionStatus(status) {
+  return typeof status === 'string' && ALLOWED_INSTITUTION_STATUSES.includes(status);
+}
+
+export function isAllowedApplicationType(type) {
+  return typeof type === 'string' && ALLOWED_APPLICATION_TYPES.includes(type);
+}
+
+export function isProfileActive(profile) {
+  if (!profile) return false;
+  const status = typeof profile.status === 'string' ? profile.status.trim().toLowerCase() : '';
+  return !INACTIVE_PROFILE_STATUSES.has(status);
+}
+
 const FILE_MIME_BY_EXTENSION = {
   '.pdf': 'application/pdf',
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -141,7 +197,12 @@ async function appwriteRequest(path, options = {}) {
   }
 
   if (!response.ok) {
-    throw new Error(data?.message || data?.error || responseText || `Appwrite request failed with ${response.status}`);
+    const requestError = new Error(
+      data?.message || data?.error || responseText || `Appwrite request failed with ${response.status}`
+    );
+    requestError.statusCode =
+      response.status >= 400 && response.status < 500 ? response.status : 502;
+    throw requestError;
   }
 
   return data;
@@ -324,7 +385,8 @@ async function writeAuditLog(actorId, action, targetId, details) {
         details,
         timestamp: new Date().toISOString(),
       },
-      permissions: ['read("users")'],
+      // Audit logs are server-only and never readable by browser clients.
+      permissions: [],
     }),
   });
 }
@@ -490,15 +552,17 @@ export function authorizeMaterialAccess(actorProfile, material, course, program)
   if (!actorProfile || !LEARNING_ROLES.has(actorProfile.role)) {
     throw httpError('Your role is not authorized for learning materials.', 403);
   }
-  if (!actorProfile.institutionId) {
-    throw httpError('Your account is not linked to an institution.', 403);
-  }
-  if (!material?.institutionId || material.institutionId !== actorProfile.institutionId) {
-    throw httpError('You are not authorized to access this course material.', 403);
+  if (actorProfile.role !== 'global_admin') {
+    if (!actorProfile.institutionId) {
+      throw httpError('Your account is not linked to an institution.', 403);
+    }
+    if (!material?.institutionId || material.institutionId !== actorProfile.institutionId) {
+      throw httpError('You are not authorized to access this course material.', 403);
+    }
   }
 
   const courseInstitutionId = resolveCourseInstitution(course, program);
-  if (courseInstitutionId !== material.institutionId) {
+  if (!material?.institutionId || courseInstitutionId !== material.institutionId) {
     throw httpError('Course material institution binding is invalid.', 403);
   }
 
@@ -509,8 +573,10 @@ export function authorizeMaterialUpdate(actorProfile, material) {
   if (!actorProfile || !MATERIAL_MANAGER_ROLES.has(actorProfile.role)) {
     throw httpError('You are not authorized to update course materials.', 403);
   }
-  if (!actorProfile.institutionId || material?.institutionId !== actorProfile.institutionId) {
-    throw httpError('You are not authorized to update this course material.', 403);
+  if (actorProfile.role !== 'global_admin') {
+    if (!actorProfile.institutionId || material?.institutionId !== actorProfile.institutionId) {
+      throw httpError('You are not authorized to update this course material.', 403);
+    }
   }
   if (['instructor', 'teacher'].includes(actorProfile.role) && material.instructorId !== actorProfile.userId) {
     throw httpError('Only the instructor who uploaded this material may update it.', 403);
@@ -558,6 +624,12 @@ export function assertMaterialFileOwnership(fileMeta, actorId) {
   return true;
 }
 
+export function resolveMaterialDocumentBucket(material) {
+  if (!material || typeof material !== 'object') return material;
+  const bucketId = typeof material.bucketId === 'string' ? material.bucketId.trim() : '';
+  return bucketId ? material : { ...material, bucketId: COURSE_MATERIALS_BUCKET };
+}
+
 export function resolveMaterialFileBinding(material, suppliedFileId, suppliedBucketId) {
   if (!material) throw httpError('Course material not found.', 404);
   if (!material.bucketId || material.bucketId !== COURSE_MATERIALS_BUCKET) {
@@ -588,11 +660,18 @@ function validateMaterialTextFields(input, existing = {}) {
 /* -------------------------------------------------------------------------- */
 
 async function changeRole(payload, actor) {
-  const { userId, role } = payload || {};
+  const userId = text(payload?.userId, 255);
+  const role = text(payload?.role, 50);
   if (!userId || !role) throw httpError('userId and role are required.', 400);
+  if (!isAllowedRoleAssignment(role)) {
+    throw httpError('This role is not allowed through the standard role assignment process.', 403);
+  }
 
   const profile = await findProfile(userId);
   if (!profile) throw httpError('Profile not found.', 404);
+  if (profile.role === 'global_admin') {
+    throw httpError('Global administrator roles cannot be changed through this action.', 403);
+  }
 
   await appwriteRequest(`/databases/${databaseId}/collections/profiles/documents/${profile.$id}`, {
     method: 'PATCH',
@@ -608,6 +687,9 @@ async function setProfileStatus(userId, status, actor, action) {
 
   const profile = await findProfile(userId);
   if (!profile) throw httpError('Profile not found.', 404);
+  if (profile.role === 'global_admin' && status !== 'active') {
+    throw httpError('Global administrator accounts cannot be suspended through this action.', 403);
+  }
 
   await appwriteRequest(`/databases/${databaseId}/collections/profiles/documents/${profile.$id}`, {
     method: 'PATCH',
@@ -618,23 +700,39 @@ async function setProfileStatus(userId, status, actor, action) {
   return { userId, status };
 }
 
+function validatePendingApplication(application) {
+  if (!isAllowedApplicationType(application?.type)) {
+    throw httpError('Unsupported application type.', 400);
+  }
+  if (typeof application?.applicantId !== 'string' || !application.applicantId.trim()) {
+    throw httpError('Application applicant is missing.', 400);
+  }
+  const currentStatus =
+    typeof application.status === 'string' ? application.status.trim().toLowerCase() : '';
+  if (currentStatus && currentStatus !== 'pending') {
+    throw httpError('Application has already been processed.', 409);
+  }
+  return application.type;
+}
+
 async function approveApplication(payload, actor) {
-  const { applicationId } = payload || {};
+  const applicationId = text(payload?.applicationId, 255);
   if (!applicationId) throw httpError('applicationId is required.', 400);
 
   const application = await appwriteRequest(
-    `/databases/${databaseId}/collections/applications/documents/${applicationId}`
+    `/databases/${databaseId}/collections/applications/documents/${encodeURIComponent(applicationId)}`
   );
+  const type = validatePendingApplication(application);
 
-  const collectionId = application.type === 'garage' ? 'garages' : 'schools';
-  const ownerField = application.type === 'garage' ? 'ownerId' : 'adminId';
+  const collectionId = type === 'garage' ? 'garages' : 'schools';
+  const ownerField = type === 'garage' ? 'ownerId' : 'adminId';
 
   const created = await appwriteRequest(`/databases/${databaseId}/collections/${collectionId}/documents`, {
     method: 'POST',
     body: JSON.stringify({
       documentId: 'unique()',
       data: {
-        name: application.details || `${application.type} application`,
+        name: text(application.details, 255) || `${type} application`,
         location: '',
         [ownerField]: application.applicantId,
         status: 'active',
@@ -643,34 +741,45 @@ async function approveApplication(payload, actor) {
     }),
   });
 
-  await appwriteRequest(`/databases/${databaseId}/collections/applications/documents/${applicationId}`, {
-    method: 'PATCH',
-    body: JSON.stringify({
-      data: { status: 'approved' },
-    }),
-  });
+  await appwriteRequest(
+    `/databases/${databaseId}/collections/applications/documents/${encodeURIComponent(applicationId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        data: { status: 'approved' },
+      }),
+    }
+  );
 
-  if (application.type === 'garage' && typeof application.applicantId === 'string') {
+  if (type === 'garage' && typeof application.applicantId === 'string') {
     await ensureGarageMembership(created.$id, application.applicantId, 'garage_owner', {
       name: application.details || 'Garage',
       status: 'active',
     });
   }
 
-  await writeAuditLog(actor.userId, 'approve_application', applicationId, `Approved ${application.type} application`);
-  return { applicationId, createdId: created.$id, type: application.type };
+  await writeAuditLog(actor.userId, 'approve_application', applicationId, `Approved ${type} application`);
+  return { applicationId, createdId: created.$id, type };
 }
 
 async function rejectApplication(payload, actor) {
-  const { applicationId } = payload || {};
+  const applicationId = text(payload?.applicationId, 255);
   if (!applicationId) throw httpError('applicationId is required.', 400);
 
-  await appwriteRequest(`/databases/${databaseId}/collections/applications/documents/${applicationId}`, {
-    method: 'PATCH',
-    body: JSON.stringify({
-      data: { status: 'rejected' },
-    }),
-  });
+  const application = await appwriteRequest(
+    `/databases/${databaseId}/collections/applications/documents/${encodeURIComponent(applicationId)}`
+  );
+  validatePendingApplication(application);
+
+  await appwriteRequest(
+    `/databases/${databaseId}/collections/applications/documents/${encodeURIComponent(applicationId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        data: { status: 'rejected' },
+      }),
+    }
+  );
 
   await writeAuditLog(actor.userId, 'reject_application', applicationId, 'Rejected application');
   return { applicationId, status: 'rejected' };
@@ -866,29 +975,50 @@ async function getEnrolledCourses(payload, actor) {
   return { success: true, enrollments };
 }
 async function setInstitutionStatus(payload, actor) {
-  const { collectionId, id, status } = payload || {};
+  const collectionId = text(payload?.collectionId, 50);
+  const id = text(payload?.id, 255);
+  const status = text(payload?.status, 50);
   if (!collectionId || !id || !status) {
     throw httpError('collectionId, id, and status are required.', 400);
   }
-  if (!['schools', 'garages'].includes(collectionId)) {
+  if (!ALLOWED_INSTITUTION_COLLECTIONS.includes(collectionId)) {
     throw httpError('Only schools and garages can be updated.', 400);
   }
+  if (!isAllowedInstitutionStatus(status)) {
+    throw httpError('Unsupported institution status.', 400);
+  }
 
-  await appwriteRequest(`/databases/${databaseId}/collections/${collectionId}/documents/${id}`, {
-    method: 'PATCH',
-    body: JSON.stringify({
-      data: { status },
-    }),
-  });
+  await appwriteRequest(
+    `/databases/${databaseId}/collections/${collectionId}/documents/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        data: { status },
+      }),
+    }
+  );
 
   await writeAuditLog(actor.userId, 'set_institution_status', id, `Set ${collectionId} ${id} to ${status}`);
   return { collectionId, id, status };
 }
 
 async function createInstitution(payload, actor) {
-  const { name, location, type, adminEmail } = payload || {};
+  const name = text(payload?.name, 255);
+  const location = text(payload?.location, 255);
+  const type = text(payload?.type, 50);
+  const adminEmail = text(payload?.adminEmail, 255).toLowerCase();
   if (!name || !location || !type || !adminEmail) {
     throw httpError('name, location, type, and adminEmail are required.', 400);
+  }
+  if (!ALLOWED_APPLICATION_TYPES.includes(type)) {
+    throw httpError('type must be either "school" or "garage".', 400);
+  }
+
+  // Resolve the admin profile before creating the institution so we never leave
+  // behind an ownerless institution record on a failed lookup.
+  const profile = await findProfileByEmail(adminEmail);
+  if (!profile || typeof profile.userId !== 'string' || !profile.userId.trim()) {
+    throw httpError('No profile found for the provided admin email.', 404);
   }
 
   const collectionId = type === 'garage' ? 'garages' : 'schools';
@@ -902,17 +1032,12 @@ async function createInstitution(payload, actor) {
       data: {
         name,
         location,
-        [ownerField]: '',
+        [ownerField]: profile.userId,
         status: 'active',
       },
       permissions: ['read("users")'],
     }),
   });
-
-  const profile = await findProfileByEmail(adminEmail);
-  if (!profile) {
-    throw httpError('No profile found for the provided admin email.', 404);
-  }
 
   await appwriteRequest(`/databases/${databaseId}/collections/profiles/documents/${profile.$id}`, {
     method: 'PATCH',
@@ -1062,18 +1187,21 @@ async function listCourseMaterials(actorProfile, payload) {
   if (!LEARNING_ROLES.has(actorProfile.role)) {
     throw httpError('Your role is not authorized for learning materials.', 403);
   }
-  if (!actorProfile.institutionId) {
+  const isGlobalAdmin = actorProfile.role === 'global_admin';
+  if (!isGlobalAdmin && !actorProfile.institutionId) {
     throw httpError('Your account is not linked to an institution.', 403);
   }
 
-  const queries = [queryEqual('institutionId', actorProfile.institutionId)];
+  const queries = [];
+  if (!isGlobalAdmin) queries.push(queryEqual('institutionId', actorProfile.institutionId));
   if (payload?.courseId) queries.push(queryEqual('courseId', text(payload.courseId, 255)));
   if (payload?.mine === true) queries.push(queryEqual('instructorId', actorProfile.userId));
 
+  const queryString = queries.length ? `${queries.map((query) => `queries[]=${query}`).join('&')}&` : '';
   const result = await appwriteRequest(
-    `/databases/${databaseId}/collections/course_materials/documents?queries[]=${queries.join('&queries[]=')}&limit=100`
+    `/databases/${databaseId}/collections/course_materials/documents?${queryString}limit=100`
   );
-  return result?.documents || [];
+  return (result?.documents || []).map(resolveMaterialDocumentBucket);
 }
 
 async function createCourseMaterial(actorProfile, payload) {
@@ -1109,7 +1237,6 @@ async function createCourseMaterial(actorProfile, payload) {
     title: fields.title || file.fileName,
     description: fields.description,
     fileId,
-    bucketId,
     courseId,
     institutionId,
     instructorId: actorProfile.userId,
@@ -1130,7 +1257,7 @@ async function createCourseMaterial(actorProfile, payload) {
     created.$id,
     `Created material for course ${courseId}`
   );
-  return created;
+  return resolveMaterialDocumentBucket(created);
 }
 
 async function updateCourseMaterial(actorProfile, payload) {
@@ -1165,7 +1292,7 @@ async function updateCourseMaterial(actorProfile, payload) {
   );
 
   await writeAuditLog(actorProfile.userId, 'update_course_material', materialId, 'Updated permitted material fields');
-  return updated;
+  return resolveMaterialDocumentBucket(updated);
 }
 
 async function getCourseMaterialFile(actorProfile, payload) {
@@ -1174,7 +1301,11 @@ async function getCourseMaterialFile(actorProfile, payload) {
   const program = await getProgram(course.programId);
 
   authorizeMaterialAccess(actorProfile, material, course, program);
-  const binding = resolveMaterialFileBinding(material, payload?.fileId, payload?.bucketId);
+  const binding = resolveMaterialFileBinding(
+    resolveMaterialDocumentBucket(material),
+    payload?.fileId,
+    payload?.bucketId
+  );
 
   const fileMeta = await appwriteRequest(
     `/storage/buckets/${binding.bucketId}/files/${binding.fileId}`
@@ -1712,6 +1843,11 @@ export default async (context) => {
   } catch {
     error('Failed to verify caller profile.');
     return res.json({ error: 'Failed to verify caller profile.' }, 500);
+  }
+
+  // Suspended, disabled or inactive accounts are blocked from every action.
+  if (actorProfile && !isProfileActive(actorProfile)) {
+    return res.json({ error: 'Your account is not active.' }, 403);
   }
 
   // --- Diagnostic flow (no action field) ---

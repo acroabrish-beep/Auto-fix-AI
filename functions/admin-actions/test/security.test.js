@@ -84,6 +84,17 @@ function installMockFetch(t, { role = 'global_admin', invalidJwt = false } = {})
       return jsonResponse({ $id: 'target-profile' });
     }
 
+    if (address.includes('/applications/documents/')) {
+      const applicationId = address.split('/').pop();
+      return jsonResponse({
+        $id: applicationId,
+        type: 'school',
+        applicantId: 'applicant-1',
+        status: 'pending',
+        details: 'Test application',
+      });
+    }
+
     if (address.includes('/audit_logs/documents')) {
       return jsonResponse({ $id: 'audit-entry' });
     }
@@ -156,6 +167,16 @@ test('global admin can assign an allowed role and audit uses verified actor ID',
 
   assert.equal(request.getResult().status, 200);
   assert.equal(request.getResult().body.success, true);
+
+  const profileLookup = calls.find((call) =>
+    call.url.includes('/profiles/documents?queries[]=')
+  );
+  assert.ok(profileLookup, 'Profile lookup should be made');
+  const decodedLookup = decodeURIComponent(profileLookup.url);
+  assert.ok(
+    decodedLookup.includes('{"method":"equal","attribute":"userId","values":["verified-actor"]}'),
+    'Profile lookup must use the Appwrite JSON query object format'
+  );
 
   const auditCall = calls.find((call) =>
     call.url.includes('/audit_logs/documents')

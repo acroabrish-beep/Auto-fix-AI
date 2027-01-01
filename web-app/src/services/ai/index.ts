@@ -1,4 +1,5 @@
 import { account, client } from "../../lib/appwrite/client";
+import { resolveAppwriteFunctionId } from "../../lib/appwriteConfig";
 import { Functions, ExecutionMethod, type Models } from "appwrite";
 import { DiagnosticRequest, DiagnosticResponse } from "../../types";
 
@@ -221,10 +222,9 @@ function classifyExecutionError(error: unknown, statusCode?: number): { message:
 
 export const diagnosticService = {
   async analyzeSymptoms(request: DiagnosticRequest): Promise<DiagnosticResponse> {
-    const functionId =
-      (import.meta.env.VITE_APPWRITE_DIAGNOSTIC_FUNCTION_ID as string | undefined)?.trim();
+    const functionId = resolveAppwriteFunctionId('diagnostic').trim();
     if (!functionId) {
-      console.error('VITE_APPWRITE_DIAGNOSTIC_FUNCTION_ID is not configured.');
+      console.error('Diagnostic function ID is not configured for this environment.');
       throw new Error('Diagnostic service is not configured. Please contact your administrator.');
     }
 

@@ -28,10 +28,27 @@
  *     server-side from the verified caller profile.
  */
 
-const endpoint = process.env.APPWRITE_ENDPOINT || 'https://fra.cloud.appwrite.io/v1';
-const projectId = process.env.APPWRITE_PROJECT_ID;
-const apiKey = process.env.APPWRITE_API_KEY;
-const databaseId = process.env.APPWRITE_DATABASE_ID || 'autofix-ai-db';
+// Environment isolation: APP_ENV=staging requires STAGING_APPWRITE_* values
+// and never falls back to production/legacy APPWRITE_* values or defaults.
+const APP_ENV = (process.env.APP_ENV || '').trim().toLowerCase();
+const IS_STAGING = APP_ENV === 'staging';
+function requiredStagingEnv(name) {
+  const value = (process.env[name] || '').trim();
+  if (!value) throw new Error(`Missing required staging environment variable: ${name}.`);
+  return value;
+}
+const endpoint = IS_STAGING
+  ? requiredStagingEnv('STAGING_APPWRITE_ENDPOINT')
+  : process.env.APPWRITE_ENDPOINT || 'https://fra.cloud.appwrite.io/v1';
+const projectId = IS_STAGING
+  ? requiredStagingEnv('STAGING_APPWRITE_PROJECT_ID')
+  : process.env.APPWRITE_PROJECT_ID;
+const apiKey = IS_STAGING
+  ? requiredStagingEnv('STAGING_APPWRITE_API_KEY')
+  : process.env.APPWRITE_API_KEY;
+const databaseId = IS_STAGING
+  ? requiredStagingEnv('STAGING_APPWRITE_DATABASE_ID')
+  : process.env.APPWRITE_DATABASE_ID || 'autofix-ai-db';
 
 const COLLECTIONS = {
   COURSE_MATERIALS: 'course_materials',
@@ -40,9 +57,9 @@ const COLLECTIONS = {
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
 const MAX_TEXT_LENGTH = 100000; // 100 k characters
-const MAX_DOCX_EXTRACTED_TEXT = 50000; // 50 k characters max from DOCX
-const MAX_PPTX_EXTRACTED_TEXT = 50000; // 50 k characters max from PPTX
-const MAX_ZIP_ENTRY_DECOMPRESSED_SIZE = 2 * 1024 * 1024; // 2 MB max decompressed content per ZIP entry
+export const MAX_DOCX_EXTRACTED_TEXT = 50000; // 50 k characters max from DOCX
+export const MAX_PPTX_EXTRACTED_TEXT = 50000; // 50 k characters max from PPTX
+export const MAX_ZIP_ENTRY_DECOMPRESSED_SIZE = 2 * 1024 * 1024; // 2 MB max decompressed content per ZIP entry
 const ALLOWED_ROLES = [
   'student', 'instructor', 'teacher', 'department_admin', 'global_admin', 'tvet_admin', 'admin',
 ];
@@ -96,14 +113,16 @@ export function validateFile(fileMeta) {
  * @param {object} material - course material document
  */
 export function authorizeMaterial(profile, material) {
-  if (!profile.institutionId) {
-    throw new Error('Caller is not affiliated with an institution.');
-  }
-  if (!ALLOWED_ROLES.includes(profile.role)) {
+  if (!profile || !ALLOWED_ROLES.includes(profile.role)) {
     throw new Error('Caller role is not authorized for learning materials.');
   }
-  if (material.institutionId !== profile.institutionId) {
-    throw new Error('You are not authorized to retrieve this document.');
+  if (profile.role !== 'global_admin') {
+    if (!profile.institutionId) {
+      throw new Error('Caller is not affiliated with an institution.');
+    }
+    if (material.institutionId !== profile.institutionId) {
+      throw new Error('You are not authorized to retrieve this document.');
+    }
   }
   return true;
 }
@@ -201,9 +220,15 @@ async function appwriteRequest(path, options = {}) {
   return data;
 }
 
-async function verifyCaller(headers) {
-  const jwt = headers?.['x-appwrite-user-jwt'];
-  if (typeof jwt !== 'string' || !jwt.trim()) return null;
+async function verifyCaller(headers, bodyJwt) {
+  const headerJwt = headers?.['x-appwrite-user-jwt'];
+  const jwt =
+    typeof headerJwt === 'string' && headerJwt.trim()
+      ? headerJwt.trim()
+      : typeof bodyJwt === 'string'
+        ? bodyJwt.trim()
+        : '';
+  if (!jwt) return null;
   try {
     const response = await fetch(`${endpoint.replace(/\/+$/, '')}/account`, {
       headers: {
@@ -262,6 +287,12 @@ async function getProgram(programId) {
   );
 }
 
+export function resolveMaterialDocumentBucket(material) {
+  if (!material || typeof material !== 'object') return material;
+  const bucketId = typeof material.bucketId === 'string' ? material.bucketId.trim() : '';
+  return bucketId ? material : { ...material, bucketId: COURSE_MATERIALS_BUCKET };
+}
+
 export function verifyMaterialBinding(material, suppliedFileId, suppliedBucketId) {
   if (!material) {
     throw new Error('Course material not found.');
@@ -288,7 +319,14 @@ export default async (context) => {
     return res.json({ success: false, error: 'Method not allowed. Use POST.' }, 405);
   }
 
-  const userId = await verifyCaller(req.headers);
+  let payload;
+  try {
+    payload = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
+  } catch {
+    return res.json({ success: false, error: 'Invalid JSON payload.' }, 400);
+  }
+
+  const userId = await verifyCaller(req.headers, payload?.jwt);
   if (!userId) {
     return res.json({ success: false, error: 'Authentication required.' }, 401);
   }
@@ -303,21 +341,21 @@ export default async (context) => {
   if (!callerProfile) {
     return res.json({ success: false, error: 'Caller profile not found.' }, 403);
   }
+  const callerStatus =
+    typeof callerProfile.status === 'string' ? callerProfile.status.trim().toLowerCase() : '';
+  if (['suspended', 'disabled', 'inactive'].includes(callerStatus)) {
+    return res.json({ success: false, error: 'Caller account is not active.' }, 403);
+  }
+  const isGlobalAdmin = callerProfile.role === 'global_admin';
   const callerInstitutionId = callerProfile.institutionId;
   const callerRole = callerProfile.role;
-  if (!callerInstitutionId) {
+  if (!isGlobalAdmin && !callerInstitutionId) {
     return res.json({ success: false, error: 'Caller is not affiliated with an institution.' }, 403);
   }
   if (!ALLOWED_ROLES.includes(callerRole)) {
     return res.json({ success: false, error: 'Caller role is not authorized for learning materials.' }, 403);
   }
 
-  let payload;
-  try {
-    payload = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
-  } catch {
-    return res.json({ success: false, error: 'Invalid JSON payload.' }, 400);
-  }
   const { materialId, fileId, bucketId } = payload || {};
   if (!materialId && !fileId) {
     return res.json({ success: false, error: 'materialId or fileId is required.' }, 400);
@@ -335,7 +373,7 @@ export default async (context) => {
   if (!material) {
     return res.json({ success: false, error: 'Course material not found.' }, 404);
   }
-  if (material.institutionId !== callerInstitutionId) {
+  if (!isGlobalAdmin && material.institutionId !== callerInstitutionId) {
     log('Authorization denied: user ' + userId + ' (institution ' + callerInstitutionId +
       ') requested material ' + material.$id + ' (institution ' + material.institutionId + ')');
     return res.json({ success: false, error: 'You are not authorized to retrieve this document.' }, 403);
@@ -359,7 +397,7 @@ export default async (context) => {
 
   let binding;
   try {
-    binding = verifyMaterialBinding(material, fileId, bucketId);
+    binding = verifyMaterialBinding(resolveMaterialDocumentBucket(material), fileId, bucketId);
   } catch (err) {
     return res.json({ success: false, error: err.message }, 400);
   }
@@ -502,7 +540,7 @@ function extractXmlText(xml, tagPattern) {
     .trim();
 }
 
-async function extractDocxText(buffer) {
+export async function extractDocxText(buffer) {
   const xmlBuffer = await readZipEntry(buffer, 'word/document.xml');
   const xmlSize = xmlBuffer.length;
   if (xmlSize > MAX_ZIP_ENTRY_DECOMPRESSED_SIZE) {
@@ -517,7 +555,7 @@ async function extractDocxText(buffer) {
   return text;
 }
 
-async function extractPptxText(buffer) {
+export async function extractPptxText(buffer) {
   const zipData = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
   const eocdSignature = 0x06054b50;
   let eocdOffset = -1;

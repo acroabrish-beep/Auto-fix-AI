@@ -183,7 +183,9 @@ export function GuidedWorkshopPanel({
         meter,
         courseMaterial,
       });
-      const reply = await generateChatReply(message, systemPrompt);
+      // The workshop prompt is passed as bounded, untrusted lesson context.
+      // The trusted workshop instructions live on the chat-ai server.
+      const reply = await generateChatReply(message, { mode: 'workshop', context: systemPrompt });
       setTutorAnswer(reply);
       if (autoSpeak) speakText(reply);
     } catch (error) {

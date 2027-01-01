@@ -1,9 +1,12 @@
 ﻿import { client, account } from '../../lib/appwrite';
+import { resolveAppwriteFunctionId } from '../../lib/appwriteConfig';
 import { Functions, type Models } from 'appwrite';
 
 const functions = new Functions(client);
 
-const CHAT_FUNCTION_ID = (import.meta.env.VITE_APPWRITE_CHAT_FUNCTION_ID as string | undefined)?.trim() || '';
+function getChatFunctionId(): string {
+  return resolveAppwriteFunctionId('chat').trim();
+}
 
 /**
  * The chat service is powered exclusively by the real Gemini API through the
@@ -58,7 +61,28 @@ export function parseChatResponse(responseBody?: string | null): string | null {
   return null;
 }
 
-export async function generateChatReply(message: string, systemPrompt?: string): Promise<string> {
+export type ChatMode = 'general' | 'tutor' | 'workshop';
+
+export interface ChatOptions {
+  /** Server-defined trusted instruction mode. Never a free-form system prompt. */
+  mode?: ChatMode;
+  /** Bounded lesson/workshop context passed as untrusted data. */
+  context?: string;
+}
+
+function normalizeChatOptions(systemPromptOrOptions?: string | ChatOptions): ChatOptions {
+  if (typeof systemPromptOrOptions === 'string') {
+    // Backwards compatibility: older callers passed a prompt string. It is now
+    // treated strictly as untrusted lesson context, never as a system prompt.
+    return { context: systemPromptOrOptions };
+  }
+  return systemPromptOrOptions || {};
+}
+
+export async function generateChatReply(
+  message: string,
+  systemPromptOrOptions?: string | ChatOptions
+): Promise<string> {
   const trimmed = message.trim();
   if (!trimmed) {
     throw new Error('Please enter a question for the AI tutor.');
@@ -67,7 +91,8 @@ export async function generateChatReply(message: string, systemPrompt?: string):
     throw new Error('The question is too long. Keep it under 2,000 characters.');
   }
 
-  if (!CHAT_FUNCTION_ID) {
+  const chatFunctionId = getChatFunctionId();
+  if (!chatFunctionId) {
     throw new Error(
       'The Gemini AI chat service is not configured (missing chat function ID). Please contact your administrator.'
     );
@@ -86,13 +111,17 @@ export async function generateChatReply(message: string, systemPrompt?: string):
     // returns 401 and the caller sees a sign-in prompt.
   }
 
+  const options = normalizeChatOptions(systemPromptOrOptions);
+  const context = options.context?.trim().slice(0, 4000) || undefined;
+
   let execution: Models.Execution;
   try {
     execution = await functions.createExecution(
-      CHAT_FUNCTION_ID,
+      chatFunctionId,
       JSON.stringify({
         message: trimmed,
-        systemPrompt: systemPrompt?.trim() || undefined,
+        ...(options.mode && options.mode !== 'general' ? { mode: options.mode } : {}),
+        ...(context ? { context } : {}),
         ...(jwt ? { jwt } : {}),
       })
     );

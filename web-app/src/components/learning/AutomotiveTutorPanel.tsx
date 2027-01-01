@@ -52,8 +52,13 @@ export const AutomotiveTutorPanel: React.FC<Props> = ({ courseTitle, scenario, r
     setBusy(true);
     setQuestion('');
     try {
-      const reply = await generateChatReply(prompt,
-        'You are AutoFix AI, a careful automotive electrical and electronics instructor. Teach in clear, natural Ethiopian Amharic. Keep standard technical terms in English followed by a correct Amharic explanation. Use short numbered steps, ask one checking question, and adapt to the learner. Never claim simulated readings are real. Never advise unsafe live high-voltage work. Context: course=' + courseTitle + '; selected vehicle system=' + selected.en + ' (' + selected.am + '); system details=' + selected.detail + '; simulation scenario=' + scenario + '; simulated readings=' + JSON.stringify(readings) + '. Explain only what is relevant to this course and selected system.');
+      const lessonContext =
+        'course=' + courseTitle +
+        '; selected vehicle system=' + selected.en + ' (' + selected.am + ')' +
+        '; system details=' + selected.detail +
+        '; simulation scenario=' + scenario +
+        '; simulated readings=' + JSON.stringify(readings);
+      const reply = await generateChatReply(prompt, { mode: 'tutor', context: lessonContext });
       setAnswer(reply);
     } catch (error: any) {
       setAnswer('AI Tutor አሁን ምላሽ መስጠት አልቻለም። የAppwrite chat-ai ግንኙነትን እና የመግቢያ ሁኔታን ያረጋግጡ። ' + (error?.message || ''));

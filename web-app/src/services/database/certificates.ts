@@ -1,64 +1,57 @@
-﻿import { databaseService, COLLECTIONS, Query } from './core';
-import { UserProfile, UserRole } from '../../types';
+﻿import { Certificate } from '../../types';
+import { runEducationAction } from '../education/educationActions';
 
-interface CertificateRecord {
-  id: string;
+export type CertificateRecord = Certificate;
+
+export interface CertificateSummary {
   studentId: string;
-  studentName: string;
   courseId: string;
   courseName: string;
   issueDate: string;
   verified: boolean;
-  verificationCode: string;
+}
+
+export interface IssueCertificateInput {
+  studentId: string;
+  courseId: string;
+  courseName: string;
   awardedBy: string;
 }
 
-interface CertificateSummary {
-  studentId: string;
-  courseId: string;
-  courseName: string;
-  issueDate: string;
-  verified: boolean;
-}
-
 export const certificatesService = {
-  // Issue certificate â€” INSTRUCTOR or ADMIN only, routed through function
-  async issueCertificate(_certificateData: {
-    studentId: string;
-    courseId: string;
-    courseName: string;
-    awardedBy: string;
-  }) {
-    // NOTE: Client-side certificate issuance is prevented.
-    // Use the issue-certificate Appwrite Function instead.
-    throw new Error('Certificate issuance must use issue-certificate Appwrite Function');
-  },
-
-  // Get student's certificates â€” student can view only their own
-  async getStudentCertificates(studentId: string) {
-    const queries = [
-      Query.equal('studentId', studentId),
-      Query.orderDesc('issueDate')
-    ];
-    
-    return await databaseService.listDocuments<CertificateRecord>(
-      COLLECTIONS.CERTIFICATES,
-      queries
+  // Staff-side certificate issuance is intentionally unsupported until an
+  // approved server issuance workflow exists. Keep it fail-closed rather than
+  // falling back to a direct browser write.
+  async issueCertificate(_certificateData: IssueCertificateInput) {
+    throw new Error(
+      'Certificate issuance must use an approved server-side issuance workflow.'
     );
   },
 
-  // Get certificate by verification code (public verification)
-  async getCertificateByCode(verificationCode: string) {
-    const queries = [
-      Query.equal('verificationCode', verificationCode)
-    ];
-    
-    return await databaseService.listDocuments<CertificateRecord>(
-      COLLECTIONS.CERTIFICATES,
-      queries
+  // List only the signed-in student's own certificates.
+  async getStudentCertificates(_studentId?: string) {
+    const result = await runEducationAction<Certificate[]>('list_certificates', {});
+    return Array.isArray(result) ? result : [];
+  },
+
+  async getCertificate(certificateId: string) {
+    return await runEducationAction<Certificate>('get_certificate', { certificateId });
+  },
+
+  // Claim a verified student's own certificate. Duplicate claims are resolved
+  // server-side and identity/date fields are never supplied by the browser.
+  async claimCertificate(courseId: string) {
+    if (!courseId) {
+      throw new Error('Course ID is required to claim a certificate.');
+    }
+    return await runEducationAction<Certificate>('claim_certificate', { courseId });
+  },
+
+  // Public verification-by-code is not an authorized browser read. It needs a
+  // dedicated approved server endpoint before it can be enabled.
+  async getCertificateByCode(_verificationCode: string): Promise<CertificateRecord[]> {
+    throw new Error(
+      'Certificate verification by code requires an approved server verification endpoint.'
     );
   },
 };
-
-export type { CertificateRecord, CertificateSummary };
-

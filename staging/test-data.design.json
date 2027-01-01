@@ -1,0 +1,785 @@
+{
+  "manifest": "autofix-ai-staging-synthetic-test-data",
+  "version": "1.0",
+  "status": "design_only_not_seeded",
+  "safety": {
+    "remoteActionsAuthorized": false,
+    "containsRealAccounts": false,
+    "containsCredentials": false,
+    "credentialHandling": "Staging-only test credentials are generated and delivered out-of-band (staging secret manager/local fixture runner). No shared password, token, or API key is stored in this repository or report.",
+    "productionDataAllowed": false
+  },
+  "environment": "staging",
+  "scope": {
+    "roles": [
+      "global_admin",
+      "tvet_admin",
+      "department_admin",
+      "instructor",
+      "student",
+      "garage_admin",
+      "mechanic"
+    ],
+    "institutions": [
+      {
+        "id": "stg_inst_alpha",
+        "label": "Staging TVET Alpha (synthetic)",
+        "sourceSchoolId": "stg_school_alpha",
+        "orgId": "stg_org_school_alpha",
+        "departments": [
+          {
+            "id": "stg_dept_alpha_auto",
+            "label": "Alpha Automotive (synthetic)",
+            "headProfileId": "stg_profile_dept_admin_alpha_auto"
+          },
+          {
+            "id": "stg_dept_alpha_elec",
+            "label": "Alpha Electrical (synthetic)",
+            "headProfileId": "stg_profile_dept_admin_alpha_elec"
+          }
+        ]
+      },
+      {
+        "id": "stg_inst_beta",
+        "label": "Staging TVET Beta (synthetic)",
+        "sourceSchoolId": "stg_school_beta",
+        "orgId": "stg_org_school_beta",
+        "departments": [
+          {
+            "id": "stg_dept_beta_mech",
+            "label": "Beta Mechanical (synthetic)",
+            "headProfileId": "stg_profile_dept_admin_beta_mech"
+          },
+          {
+            "id": "stg_dept_beta_diag",
+            "label": "Beta Diagnostics (synthetic)",
+            "headProfileId": "stg_profile_dept_admin_beta_diag"
+          }
+        ]
+      }
+    ],
+    "garages": [
+      {
+        "id": "stg_garage_alpha",
+        "label": "Staging Garage Alpha (synthetic)",
+        "sourceGarageId": "stg_garage_record_alpha",
+        "orgId": "stg_org_garage_alpha",
+        "ownerProfileId": "stg_profile_garage_admin_alpha"
+      },
+      {
+        "id": "stg_garage_beta",
+        "label": "Staging Garage Beta (synthetic)",
+        "sourceGarageId": "stg_garage_record_beta",
+        "orgId": "stg_org_garage_beta",
+        "ownerProfileId": "stg_profile_garage_admin_beta"
+      }
+    ]
+  },
+  "users": [
+    {
+      "authUserId": "stg_auth_01_global_admin",
+      "profileId": "stg_profile_global_admin",
+      "role": "global_admin",
+      "institutionId": null,
+      "departmentId": null,
+      "garageId": null,
+      "orgId": null,
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_02_tvet_admin_alpha",
+      "profileId": "stg_profile_tvet_admin_alpha",
+      "role": "tvet_admin",
+      "institutionId": "stg_inst_alpha",
+      "departmentId": null,
+      "garageId": null,
+      "orgId": "stg_org_school_alpha",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_03_tvet_admin_beta",
+      "profileId": "stg_profile_tvet_admin_beta",
+      "role": "tvet_admin",
+      "institutionId": "stg_inst_beta",
+      "departmentId": null,
+      "garageId": null,
+      "orgId": "stg_org_school_beta",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_04_dept_admin_alpha_auto",
+      "profileId": "stg_profile_dept_admin_alpha_auto",
+      "role": "department_admin",
+      "institutionId": "stg_inst_alpha",
+      "departmentId": "stg_dept_alpha_auto",
+      "garageId": null,
+      "orgId": "stg_org_school_alpha",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_05_dept_admin_alpha_elec",
+      "profileId": "stg_profile_dept_admin_alpha_elec",
+      "role": "department_admin",
+      "institutionId": "stg_inst_alpha",
+      "departmentId": "stg_dept_alpha_elec",
+      "garageId": null,
+      "orgId": "stg_org_school_alpha",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_06_dept_admin_beta_mech",
+      "profileId": "stg_profile_dept_admin_beta_mech",
+      "role": "department_admin",
+      "institutionId": "stg_inst_beta",
+      "departmentId": "stg_dept_beta_mech",
+      "garageId": null,
+      "orgId": "stg_org_school_beta",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_07_dept_admin_beta_diag",
+      "profileId": "stg_profile_dept_admin_beta_diag",
+      "role": "department_admin",
+      "institutionId": "stg_inst_beta",
+      "departmentId": "stg_dept_beta_diag",
+      "garageId": null,
+      "orgId": "stg_org_school_beta",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_08_instructor_alpha_auto",
+      "profileId": "stg_profile_instructor_alpha_auto",
+      "role": "instructor",
+      "institutionId": "stg_inst_alpha",
+      "departmentId": "stg_dept_alpha_auto",
+      "garageId": null,
+      "orgId": "stg_org_school_alpha",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_09_instructor_alpha_elec",
+      "profileId": "stg_profile_instructor_alpha_elec",
+      "role": "instructor",
+      "institutionId": "stg_inst_alpha",
+      "departmentId": "stg_dept_alpha_elec",
+      "garageId": null,
+      "orgId": "stg_org_school_alpha",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_10_instructor_beta_mech",
+      "profileId": "stg_profile_instructor_beta_mech",
+      "role": "instructor",
+      "institutionId": "stg_inst_beta",
+      "departmentId": "stg_dept_beta_mech",
+      "garageId": null,
+      "orgId": "stg_org_school_beta",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_11_instructor_beta_diag",
+      "profileId": "stg_profile_instructor_beta_diag",
+      "role": "instructor",
+      "institutionId": "stg_inst_beta",
+      "departmentId": "stg_dept_beta_diag",
+      "garageId": null,
+      "orgId": "stg_org_school_beta",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_12_student_alpha_auto_1",
+      "profileId": "stg_profile_student_alpha_auto_1",
+      "role": "student",
+      "institutionId": "stg_inst_alpha",
+      "departmentId": "stg_dept_alpha_auto",
+      "garageId": null,
+      "orgId": "stg_org_school_alpha",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_13_student_alpha_auto_2",
+      "profileId": "stg_profile_student_alpha_auto_2",
+      "role": "student",
+      "institutionId": "stg_inst_alpha",
+      "departmentId": "stg_dept_alpha_auto",
+      "garageId": null,
+      "orgId": "stg_org_school_alpha",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_14_student_alpha_elec_1",
+      "profileId": "stg_profile_student_alpha_elec_1",
+      "role": "student",
+      "institutionId": "stg_inst_alpha",
+      "departmentId": "stg_dept_alpha_elec",
+      "garageId": null,
+      "orgId": "stg_org_school_alpha",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_15_student_beta_mech_1",
+      "profileId": "stg_profile_student_beta_mech_1",
+      "role": "student",
+      "institutionId": "stg_inst_beta",
+      "departmentId": "stg_dept_beta_mech",
+      "garageId": null,
+      "orgId": "stg_org_school_beta",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_16_student_beta_mech_2",
+      "profileId": "stg_profile_student_beta_mech_2",
+      "role": "student",
+      "institutionId": "stg_inst_beta",
+      "departmentId": "stg_dept_beta_mech",
+      "garageId": null,
+      "orgId": "stg_org_school_beta",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_17_student_beta_diag_1",
+      "profileId": "stg_profile_student_beta_diag_1",
+      "role": "student",
+      "institutionId": "stg_inst_beta",
+      "departmentId": "stg_dept_beta_diag",
+      "garageId": null,
+      "orgId": "stg_org_school_beta",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_18_garage_admin_alpha",
+      "profileId": "stg_profile_garage_admin_alpha",
+      "role": "garage_admin",
+      "institutionId": null,
+      "departmentId": null,
+      "garageId": "stg_garage_alpha",
+      "orgId": "stg_org_garage_alpha",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_19_garage_admin_beta",
+      "profileId": "stg_profile_garage_admin_beta",
+      "role": "garage_admin",
+      "institutionId": null,
+      "departmentId": null,
+      "garageId": "stg_garage_beta",
+      "orgId": "stg_org_garage_beta",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_20_mechanic_alpha_assigned",
+      "profileId": "stg_profile_mechanic_alpha_assigned",
+      "role": "mechanic",
+      "institutionId": null,
+      "departmentId": null,
+      "garageId": "stg_garage_alpha",
+      "orgId": "stg_org_garage_alpha",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_21_mechanic_alpha_unassigned",
+      "profileId": "stg_profile_mechanic_alpha_unassigned",
+      "role": "mechanic",
+      "institutionId": null,
+      "departmentId": null,
+      "garageId": "stg_garage_alpha",
+      "orgId": "stg_org_garage_alpha",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_22_mechanic_beta_assigned",
+      "profileId": "stg_profile_mechanic_beta_assigned",
+      "role": "mechanic",
+      "institutionId": null,
+      "departmentId": null,
+      "garageId": "stg_garage_beta",
+      "orgId": "stg_org_garage_beta",
+      "membershipStatus": "active"
+    },
+    {
+      "authUserId": "stg_auth_23_suspended_tvet_admin",
+      "profileId": "stg_profile_suspended_tvet_admin",
+      "role": "tvet_admin",
+      "institutionId": "stg_inst_alpha",
+      "departmentId": null,
+      "garageId": null,
+      "orgId": "stg_org_school_alpha",
+      "profileStatus": "suspended",
+      "membershipStatus": "revoked",
+      "purpose": "suspended-account denial tests"
+    },
+    {
+      "authUserId": "stg_auth_24_inactive_student",
+      "profileId": "stg_profile_inactive_student",
+      "role": "student",
+      "institutionId": "stg_inst_beta",
+      "departmentId": "stg_dept_beta_diag",
+      "garageId": null,
+      "orgId": "stg_org_school_beta",
+      "profileStatus": "inactive",
+      "membershipStatus": "inactive",
+      "purpose": "inactive-account denial tests"
+    }
+  ],
+  "expectedUserCountsByRole": {
+    "global_admin": 1,
+    "tvet_admin": 3,
+    "department_admin": 4,
+    "instructor": 4,
+    "student": 7,
+    "garage_admin": 2,
+    "mechanic": 3
+  },
+  "expectedFixtureCounts": {
+    "institutions": 2,
+    "departments": 4,
+    "garages": 2,
+    "organizations": 4,
+    "orgMemberships": 23,
+    "programs": 4,
+    "learningModulesPublished": 3,
+    "learningModulesDraft": 3,
+    "enrollments": 6,
+    "attendanceRecords": 8,
+    "assignments": 4,
+    "submissionsTotal": 4,
+    "submissionsPrivatePending": 2,
+    "submissionsPrivateGraded": 2,
+    "certificates": 2,
+    "courseMaterials": 3,
+    "vehicles": 2,
+    "serviceRequests": 3,
+    "serviceRequestEvents": 3,
+    "labAttempts": 3,
+    "diagnosticSessions": 2,
+    "chatHistory": 2,
+    "chatRateLimitRows": 1,
+    "repairGuidesPublished": 2,
+    "repairGuidesDraft": 1,
+    "payments": 2,
+    "auditEvents": 2,
+    "learningProgress": 3
+  },
+  "fixtures": {
+    "programs": [
+      {
+        "id": "stg_prog_alpha_auto",
+        "institutionId": "stg_inst_alpha",
+        "departmentId": "stg_dept_alpha_auto",
+        "name": "Alpha Automotive Program (synthetic)",
+        "level": "certificate"
+      },
+      {
+        "id": "stg_prog_alpha_elec",
+        "institutionId": "stg_inst_alpha",
+        "departmentId": "stg_dept_alpha_elec",
+        "name": "Alpha Electrical Program (synthetic)",
+        "level": "certificate"
+      },
+      {
+        "id": "stg_prog_beta_mech",
+        "institutionId": "stg_inst_beta",
+        "departmentId": "stg_dept_beta_mech",
+        "name": "Beta Mechanical Program (synthetic)",
+        "level": "diploma"
+      },
+      {
+        "id": "stg_prog_beta_diag",
+        "institutionId": "stg_inst_beta",
+        "departmentId": "stg_dept_beta_diag",
+        "name": "Beta Diagnostics Program (synthetic)",
+        "level": "diploma"
+      }
+    ],
+    "learningModules": [
+      {
+        "id": "stg_module_alpha_pub",
+        "institutionId": "stg_inst_alpha",
+        "departmentId": "stg_dept_alpha_auto",
+        "programId": "stg_prog_alpha_auto",
+        "title": "Synthetic Vitz Engine Basics",
+        "category": "engine",
+        "level": "beginner",
+        "isPublished": true
+      },
+      {
+        "id": "stg_module_alpha_draft",
+        "institutionId": "stg_inst_alpha",
+        "departmentId": "stg_dept_alpha_auto",
+        "programId": "stg_prog_alpha_auto",
+        "title": "Synthetic Corolla Draft Module",
+        "category": "engine",
+        "level": "intermediate",
+        "isPublished": false
+      },
+      {
+        "id": "stg_module_beta_pub",
+        "institutionId": "stg_inst_beta",
+        "departmentId": "stg_dept_beta_mech",
+        "programId": "stg_prog_beta_mech",
+        "title": "Synthetic Braking Systems",
+        "category": "brakes",
+        "level": "beginner",
+        "isPublished": true
+      },
+      {
+        "id": "stg_module_beta_draft",
+        "institutionId": "stg_inst_beta",
+        "departmentId": "stg_dept_beta_diag",
+        "programId": "stg_prog_beta_diag",
+        "title": "Synthetic OBD-II Draft Module",
+        "category": "diagnostics",
+        "level": "advanced",
+        "isPublished": false
+      },
+      {
+        "id": "stg_module_central_published",
+        "institutionId": null,
+        "departmentId": null,
+        "programId": null,
+        "central": true,
+        "title": "Synthetic Central Safety Fundamentals",
+        "category": "safety",
+        "level": "beginner",
+        "isPublished": true,
+        "quizMetadata": {
+          "quizId": "stg_quiz_central_pub",
+          "questions": 3,
+          "status": "published"
+        }
+      },
+      {
+        "id": "stg_module_central_draft",
+        "institutionId": null,
+        "departmentId": null,
+        "programId": null,
+        "central": true,
+        "title": "Synthetic Central Diagnostics Draft",
+        "category": "diagnostics",
+        "level": "intermediate",
+        "isPublished": false,
+        "quizMetadata": {
+          "quizId": "stg_quiz_central_draft",
+          "questions": 2,
+          "status": "draft"
+        }
+      }
+    ],
+    "vehicles": [
+      {
+        "id": "stg_vehicle_vitz_xp130",
+        "ownerAuthUserId": "stg_auth_12_student_alpha_auto_1",
+        "institutionId": "stg_inst_alpha",
+        "make": "Toyota",
+        "model": "Vitz XP130",
+        "year": "2015",
+        "engine": "1.0L 1KR-FE synthetic"
+      },
+      {
+        "id": "stg_vehicle_corolla_2004",
+        "ownerAuthUserId": "stg_auth_15_student_beta_mech_1",
+        "institutionId": "stg_inst_beta",
+        "make": "Toyota",
+        "model": "Corolla 2004",
+        "year": "2004",
+        "engine": "1.8L synthetic"
+      }
+    ],
+    "enrollments": [
+      {
+        "studentAuthUserId": "stg_auth_12_student_alpha_auto_1",
+        "courseId": "stg_module_alpha_pub",
+        "institutionId": "stg_inst_alpha",
+        "departmentId": "stg_dept_alpha_auto"
+      },
+      {
+        "studentAuthUserId": "stg_auth_13_student_alpha_auto_2",
+        "courseId": "stg_module_alpha_pub",
+        "institutionId": "stg_inst_alpha",
+        "departmentId": "stg_dept_alpha_auto"
+      },
+      {
+        "studentAuthUserId": "stg_auth_14_student_alpha_elec_1",
+        "courseId": "stg_module_alpha_pub",
+        "institutionId": "stg_inst_alpha",
+        "departmentId": "stg_dept_alpha_elec",
+        "negativeScopeFixture": true
+      },
+      {
+        "studentAuthUserId": "stg_auth_15_student_beta_mech_1",
+        "courseId": "stg_module_beta_pub",
+        "institutionId": "stg_inst_beta",
+        "departmentId": "stg_dept_beta_mech"
+      },
+      {
+        "studentAuthUserId": "stg_auth_16_student_beta_mech_2",
+        "courseId": "stg_module_beta_pub",
+        "institutionId": "stg_inst_beta",
+        "departmentId": "stg_dept_beta_mech"
+      },
+      {
+        "studentAuthUserId": "stg_auth_17_student_beta_diag_1",
+        "courseId": "stg_module_beta_pub",
+        "institutionId": "stg_inst_beta",
+        "departmentId": "stg_dept_beta_diag",
+        "negativeScopeFixture": true
+      }
+    ],
+    "assignments": [
+      {
+        "id": "stg_assign_alpha_1",
+        "courseId": "stg_module_alpha_pub",
+        "instructorAuthUserId": "stg_auth_08_instructor_alpha_auto",
+        "institutionId": "stg_inst_alpha",
+        "departmentId": "stg_dept_alpha_auto",
+        "title": "Synthetic Alpha Assignment 1"
+      },
+      {
+        "id": "stg_assign_alpha_2",
+        "courseId": "stg_module_alpha_pub",
+        "instructorAuthUserId": "stg_auth_08_instructor_alpha_auto",
+        "institutionId": "stg_inst_alpha",
+        "departmentId": "stg_dept_alpha_auto",
+        "title": "Synthetic Alpha Assignment 2"
+      },
+      {
+        "id": "stg_assign_beta_1",
+        "courseId": "stg_module_beta_pub",
+        "instructorAuthUserId": "stg_auth_10_instructor_beta_mech",
+        "institutionId": "stg_inst_beta",
+        "departmentId": "stg_dept_beta_mech",
+        "title": "Synthetic Beta Assignment 1"
+      },
+      {
+        "id": "stg_assign_beta_2",
+        "courseId": "stg_module_beta_pub",
+        "instructorAuthUserId": "stg_auth_10_instructor_beta_mech",
+        "institutionId": "stg_inst_beta",
+        "departmentId": "stg_dept_beta_mech",
+        "title": "Synthetic Beta Assignment 2"
+      }
+    ],
+    "submissions": [
+      {
+        "id": "stg_sub_alpha_1",
+        "assignmentId": "stg_assign_alpha_1",
+        "studentAuthUserId": "stg_auth_12_student_alpha_auto_1",
+        "institutionId": "stg_inst_alpha",
+        "status": "pending",
+        "visibility": "private"
+      },
+      {
+        "id": "stg_sub_alpha_2",
+        "assignmentId": "stg_assign_alpha_2",
+        "studentAuthUserId": "stg_auth_13_student_alpha_auto_2",
+        "institutionId": "stg_inst_alpha",
+        "status": "graded",
+        "visibility": "private"
+      },
+      {
+        "id": "stg_sub_beta_1",
+        "assignmentId": "stg_assign_beta_1",
+        "studentAuthUserId": "stg_auth_15_student_beta_mech_1",
+        "institutionId": "stg_inst_beta",
+        "status": "pending",
+        "visibility": "private"
+      },
+      {
+        "id": "stg_sub_beta_2",
+        "assignmentId": "stg_assign_beta_2",
+        "studentAuthUserId": "stg_auth_16_student_beta_mech_2",
+        "institutionId": "stg_inst_beta",
+        "status": "graded",
+        "visibility": "private"
+      }
+    ],
+    "certificates": [
+      {
+        "id": "stg_cert_alpha_1",
+        "studentAuthUserId": "stg_auth_12_student_alpha_auto_1",
+        "courseId": "stg_module_alpha_pub",
+        "courseName": "Synthetic Vitz Engine Basics",
+        "visibility": "private"
+      },
+      {
+        "id": "stg_cert_beta_1",
+        "studentAuthUserId": "stg_auth_15_student_beta_mech_1",
+        "courseId": "stg_module_beta_pub",
+        "courseName": "Synthetic Braking Systems",
+        "visibility": "private"
+      }
+    ],
+    "courseMaterials": [
+      {
+        "id": "stg_material_alpha_1",
+        "courseId": "stg_module_alpha_pub",
+        "institutionId": "stg_inst_alpha",
+        "instructorAuthUserId": "stg_auth_08_instructor_alpha_auto",
+        "fileId": "stg_file_alpha_1",
+        "uploadStatus": "not_uploaded_design_only",
+        "ownershipScope": "institution"
+      },
+      {
+        "id": "stg_material_alpha_2",
+        "courseId": "stg_module_alpha_pub",
+        "institutionId": "stg_inst_alpha",
+        "instructorAuthUserId": "stg_auth_08_instructor_alpha_auto",
+        "fileId": "stg_file_alpha_2",
+        "uploadStatus": "not_uploaded_design_only",
+        "ownershipScope": "institution"
+      },
+      {
+        "id": "stg_material_beta_1",
+        "courseId": "stg_module_beta_pub",
+        "institutionId": "stg_inst_beta",
+        "instructorAuthUserId": "stg_auth_10_instructor_beta_mech",
+        "fileId": "stg_file_beta_1",
+        "uploadStatus": "not_uploaded_design_only",
+        "ownershipScope": "institution"
+      }
+    ],
+    "serviceRequests": [
+      {
+        "id": "stg_request_alpha_assigned",
+        "vehicleId": "stg_vehicle_vitz_xp130",
+        "garageId": "stg_garage_alpha",
+        "requesterAuthUserId": "stg_auth_12_student_alpha_auto_1",
+        "assignedMechanicAuthUserId": "stg_auth_20_mechanic_alpha_assigned",
+        "status": "in_progress"
+      },
+      {
+        "id": "stg_request_alpha_unassigned",
+        "vehicleId": "stg_vehicle_vitz_xp130",
+        "garageId": "stg_garage_alpha",
+        "requesterAuthUserId": "stg_auth_12_student_alpha_auto_1",
+        "assignedMechanicAuthUserId": null,
+        "status": "pending"
+      },
+      {
+        "id": "stg_request_beta_assigned",
+        "vehicleId": "stg_vehicle_corolla_2004",
+        "garageId": "stg_garage_beta",
+        "requesterAuthUserId": "stg_auth_15_student_beta_mech_1",
+        "assignedMechanicAuthUserId": "stg_auth_22_mechanic_beta_assigned",
+        "status": "pending"
+      }
+    ],
+    "chatHistorySamples": [
+      {
+        "id": "stg_chat_alpha_1",
+        "userId": "stg_auth_12_student_alpha_auto_1",
+        "institutionId": "stg_inst_alpha",
+        "promptTheme": "Vitz XP130 synthetic warm-start question"
+      },
+      {
+        "id": "stg_chat_beta_1",
+        "userId": "stg_auth_15_student_beta_mech_1",
+        "institutionId": "stg_inst_beta",
+        "promptTheme": "Corolla 2004 synthetic charging question"
+      }
+    ],
+    "labAttempts": [
+      {
+        "id": "stg_lab_alpha_1",
+        "userId": "stg_auth_12_student_alpha_auto_1",
+        "moduleId": "stg_module_alpha_pub",
+        "exerciseId": "stg_exercise_vitz_battery",
+        "passed": true
+      },
+      {
+        "id": "stg_lab_alpha_2",
+        "userId": "stg_auth_13_student_alpha_auto_2",
+        "moduleId": "stg_module_alpha_pub",
+        "exerciseId": "stg_exercise_vitz_battery",
+        "passed": false
+      },
+      {
+        "id": "stg_lab_beta_1",
+        "userId": "stg_auth_15_student_beta_mech_1",
+        "moduleId": "stg_module_beta_pub",
+        "exerciseId": "stg_exercise_obd_pid",
+        "passed": true
+      }
+    ],
+    "diagnosticSessions": [
+      {
+        "id": "stg_diag_alpha_1",
+        "userId": "stg_auth_12_student_alpha_auto_1",
+        "vehicleId": "stg_vehicle_vitz_xp130",
+        "institutionId": "stg_inst_alpha",
+        "theme": "synthetic cranks-no-start DTC scenario"
+      },
+      {
+        "id": "stg_diag_beta_1",
+        "userId": "stg_auth_15_student_beta_mech_1",
+        "vehicleId": "stg_vehicle_corolla_2004",
+        "institutionId": "stg_inst_beta",
+        "theme": "synthetic O2 sensor PID scenario"
+      }
+    ],
+    "learningProgress": [
+      {
+        "userId": "stg_auth_12_student_alpha_auto_1",
+        "studentId": "stg_auth_12_student_alpha_auto_1",
+        "moduleId": "stg_module_alpha_pub",
+        "courseId": "stg_module_alpha_pub",
+        "progressPercentage": 75,
+        "progressPercent": 75,
+        "status": "in_progress",
+        "completed": false,
+        "startedAt": "2026-01-10T09:00:00.000Z",
+        "updatedAt": "2026-01-12T09:00:00.000Z",
+        "completedAt": null
+      },
+      {
+        "userId": "stg_auth_13_student_alpha_auto_2",
+        "studentId": "stg_auth_13_student_alpha_auto_2",
+        "moduleId": "stg_module_alpha_pub",
+        "courseId": "stg_module_alpha_pub",
+        "progressPercentage": 100,
+        "progressPercent": 100,
+        "status": "completed",
+        "completed": true,
+        "startedAt": "2026-01-09T09:00:00.000Z",
+        "updatedAt": "2026-01-14T09:00:00.000Z",
+        "completedAt": "2026-01-14T09:00:00.000Z"
+      },
+      {
+        "userId": "stg_auth_15_student_beta_mech_1",
+        "studentId": "stg_auth_15_student_beta_mech_1",
+        "moduleId": "stg_module_beta_pub",
+        "courseId": "stg_module_beta_pub",
+        "progressPercentage": 40,
+        "progressPercent": 40,
+        "status": "in_progress",
+        "completed": false,
+        "startedAt": "2026-01-11T09:00:00.000Z",
+        "updatedAt": "2026-01-13T09:00:00.000Z",
+        "completedAt": null
+      }
+    ]
+  },
+  "featurePreservationFixtures": {
+    "vehicles": [
+      "Toyota Vitz XP130",
+      "Toyota Corolla 2004"
+    ],
+    "vehicleSelector": "both synthetic vehicles selectable per owner",
+    "workshops3d": "synthetic vehicle workshop views; no new data required",
+    "obd2PidSimulations": "synthetic lab exercise stg_exercise_obd_pid and diagnostic session fixtures",
+    "dtcSimulations": "synthetic DTC scenario fixtures for both vehicles",
+    "aiDiagnostics": "synthetic diagnostic sessions plus diagnostic-ai execution with a staging test key",
+    "aiTutor": "synthetic chat fixture plus chat-ai test key",
+    "lmsAndCertificates": "published/draft modules, enrollments, attendance, assignments, private submissions, private certificates",
+    "garageMechanicWorkflows": "two garages, assigned/unassigned mechanics, three synthetic service requests with event history",
+    "allSevenRoles": "present in users[] and scoped in organizations/org_memberships",
+    "selectableComponents": "Existing Vitz/Corolla component selection and label tests; no new DB records required",
+    "guidedWorkshopTasks": "GuidedWorkshopPanel and workshop task tests; synthetic vehicle fixtures",
+    "wiringDiagrams": "Corolla WiringDiagramViewer and Vitz electrical diagram tests; local assets only",
+    "engineAudio": "Existing engine audio hook/component tests and local synthetic audio assets; no production media copied",
+    "repairWorkflows": "Local repair_workflow/repair guide fixtures; canonical schema gaps remain blocked",
+    "manualReferences": "Local manual reference/repair guide content fixtures; no production documents copied",
+    "quizzes": "Quiz metadata design targets attached to central modules; no production quiz rows copied",
+    "learningProgress": "Three synthetic progress rows with canonical userId/moduleId and alias studentId/courseId populated"
+  }
+}

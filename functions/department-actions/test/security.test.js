@@ -141,9 +141,9 @@ test('department instructor query is restricted to verified department and insti
 
   const decoded = decodeURIComponent(listUrl);
 
-  assert.ok(decoded.includes('equal("departmentId","department-A")'));
-  assert.ok(decoded.includes('equal("institutionId","institution-A")'));
-  assert.ok(decoded.includes('equal("role","instructor")'));
+  assert.ok(decoded.includes('{"method":"equal","attribute":"departmentId","values":["department-A"]}'));
+  assert.ok(decoded.includes('{"method":"equal","attribute":"institutionId","values":["institution-A"]}'));
+  assert.ok(decoded.includes('{"method":"equal","attribute":"role","values":["instructor"]}'));
 });
 
 test('assignment uses verified department and institution, ignoring client tenant IDs', async () => {
@@ -330,10 +330,10 @@ test('attendance query is restricted to verified department and institution', as
 
   const decoded = decodeURIComponent(attendanceUrl);
 
-  assert.ok(decoded.includes('equal("departmentId","department-A")'));
-  assert.ok(decoded.includes('equal("institutionId","institution-A")'));
-  assert.ok(decoded.includes('equal("courseId","course-1")'));
-  assert.ok(decoded.includes('equal("attendanceDate","2026-11-15")'));
+  assert.ok(decoded.includes('{"method":"equal","attribute":"departmentId","values":["department-A"]}'));
+  assert.ok(decoded.includes('{"method":"equal","attribute":"institutionId","values":["institution-A"]}'));
+  assert.ok(decoded.includes('{"method":"equal","attribute":"courseId","values":["course-1"]}'));
+  assert.ok(decoded.includes('{"method":"equal","attribute":"attendanceDate","values":["2026-11-15"]}'));
   assert.ok(!decoded.includes('attacker-department'));
   assert.ok(!decoded.includes('attacker-institution'));
 });
@@ -547,6 +547,9 @@ test('engagement includes only verified department student progress', async () =
   assert.ok(engagementUrl, 'Learning progress query was not made');
 
   const decoded = decodeURIComponent(engagementUrl);
-  assert.ok(decoded.includes('student-user-A'));
+  assert.ok(
+    decoded.includes('{"method":"equal","attribute":"userId","values":["student-user-A"]}'),
+    'Engagement query must use the Appwrite JSON query object format'
+  );
   assert.ok(!decoded.includes('student-user-B'));
 });

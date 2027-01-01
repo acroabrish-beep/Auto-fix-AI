@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import {
   validateFile,
   authorizeMaterial,
@@ -9,7 +10,69 @@ import {
   validateFileSignature,
   extractPdfText,
   extractDocumentText,
+  extractDocxText,
+  extractPptxText,
+  resolveMaterialDocumentBucket,
+  MAX_DOCX_EXTRACTED_TEXT,
+  MAX_PPTX_EXTRACTED_TEXT,
+  MAX_ZIP_ENTRY_DECOMPRESSED_SIZE,
 } from '../index.js';
+
+function makeZip(entries) {
+  const chunks = [];
+  const central = [];
+  let offset = 0;
+  for (const { name, content } of entries) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const raw = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8');
+    const compressed = zlib.deflateRawSync(raw);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0, 6);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt16LE(0, 10);
+    local.writeUInt16LE(0, 12);
+    local.writeUInt32LE(0, 14);
+    local.writeUInt32LE(compressed.length, 18);
+    local.writeUInt32LE(raw.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    local.writeUInt16LE(0, 28);
+    chunks.push(local, nameBuf, compressed);
+
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt16LE(20, 4);
+    cd.writeUInt16LE(20, 6);
+    cd.writeUInt16LE(0, 8);
+    cd.writeUInt16LE(8, 10);
+    cd.writeUInt16LE(0, 12);
+    cd.writeUInt16LE(0, 14);
+    cd.writeUInt32LE(0, 16);
+    cd.writeUInt32LE(compressed.length, 20);
+    cd.writeUInt32LE(raw.length, 24);
+    cd.writeUInt16LE(nameBuf.length, 28);
+    cd.writeUInt16LE(0, 30);
+    cd.writeUInt16LE(0, 32);
+    cd.writeUInt16LE(0, 34);
+    cd.writeUInt16LE(0, 36);
+    cd.writeUInt32LE(0, 38);
+    cd.writeUInt32LE(offset, 42);
+    central.push(cd, nameBuf);
+    offset += local.length + nameBuf.length + compressed.length;
+  }
+  const centralBuf = Buffer.concat(central);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+  return Buffer.concat([...chunks, centralBuf, eocd]);
+}
 
 test('validateFile accepts a valid PDF under the size limit', () => {
   assert.doesNotThrow(() => validateFile({ size: 1024, mimeType: 'application/pdf', name: 'valid.pdf' }));
@@ -174,52 +237,79 @@ test('validateFileSignature rejects a renamed non-ZIP DOCX', () => {
 });
 
 // DOCX decompression limit tests
+const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const PPTX_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+
+function oversizedDocxXml() {
+  return makeZip([{
+    name: 'word/document.xml',
+    content: `<w:document><w:body><w:p><w:r><w:t>${'a'.repeat(MAX_ZIP_ENTRY_DECOMPRESSED_SIZE)}</w:t></w:r></w:p></w:body></w:document>`,
+  }]);
+}
+
+function oversizedDocxText() {
+  return makeZip([{
+    name: 'word/document.xml',
+    content: `<w:document><w:body><w:p><w:r><w:t>${'a'.repeat(MAX_DOCX_EXTRACTED_TEXT + 1)}</w:t></w:r></w:p></w:body></w:document>`,
+  }]);
+}
+
+function oversizedPptxXml() {
+  return makeZip([{
+    name: 'ppt/slides/slide1.xml',
+    content: `<p:sld><p:txBody><a:p><a:r><a:t>${'a'.repeat(MAX_ZIP_ENTRY_DECOMPRESSED_SIZE)}</a:t></a:r></a:p></p:txBody></p:sld>`,
+  }]);
+}
+
+function oversizedPptxText() {
+  return makeZip([{
+    name: 'ppt/slides/slide1.xml',
+    content: `<p:sld><p:txBody><a:p><a:r><a:t>${'a'.repeat(MAX_PPTX_EXTRACTED_TEXT + 1)}</a:t></a:r></a:p></p:txBody></p:sld>`,
+  }]);
+}
+
 test('extractDocumentText rejects DOCX with decompressed XML over 2 MB', async () => {
-  const largeBuffer = Buffer.alloc(MAX_ZIP_ENTRY_DECOMPRESSED_SIZE + 1, 'a');
-  await assert.rejects(() => extractDocumentText(largeBuffer, 'large.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
-    /DOCX document is too large/i);
+  await assert.rejects(
+    () => extractDocumentText(oversizedDocxXml(), 'large.docx', DOCX_MIME),
+    /DOCX document is too large/i
+  );
 });
 
 test('extractDocumentText rejects DOCX with extracted text over 50 k characters', async () => {
-  // Create a DOCX with text content that would exceed the limit
-  // This test verifies the limit is enforced; actual large DOCX creation is complex
-  // The limit is tested via the extractDocxText function directly below
+  await assert.rejects(
+    () => extractDocumentText(oversizedDocxText(), 'large-text.docx', DOCX_MIME),
+    /DOCX extracted text exceeds maximum length/i
+  );
 });
 
 test('extractDocxText rejects decompressed XML over 2 MB', async () => {
-  const largeBuffer = Buffer.alloc(MAX_ZIP_ENTRY_DECOMPRESSED_SIZE + 1, '<w:t>test</w:t>');
-  await assert.rejects(() => extractDocxText(largeBuffer), /DOCX document is too large/i);
+  await assert.rejects(() => extractDocxText(oversizedDocxXml()), /DOCX document is too large/i);
 });
 
 test('extractDocxText rejects extracted text over 50 k characters', async () => {
-  // Create buffer with lots of text content
-  const excessiveText = 'a'.repeat(MAX_DOCX_EXTRACTED_TEXT + 1);
-  const xmlContent = `<w:t>${excessiveText}</w:t>`.repeat(10); // Spread across many XML elements
-  // Build a minimal DOCX-like structure - this is complex, so test the function directly
-  // The key thing is that the limit exists and is enforced
-  // Test that a normal DOCX still works
-  const normalBuffer = fs.readFileSync('test/valid.docx');
-  const result = await extractDocxText(normalBuffer);
-  assert.equal(typeof result, 'string');
+  await assert.rejects(
+    () => extractDocxText(oversizedDocxText()),
+    /DOCX extracted text exceeds maximum length/i
+  );
 });
 
 // PPTX decompression limit tests
 test('extractDocumentText rejects PPTX with decompressed slides over 2 MB', async () => {
-  const largeBuffer = Buffer.alloc(MAX_ZIP_ENTRY_DECOMPRESSED_SIZE + 1, 'test');
-  await assert.rejects(() => extractDocumentText(largeBuffer, 'large.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'),
-    /PPTX slide exceeds 2 MB/i);
+  await assert.rejects(
+    () => extractDocumentText(oversizedPptxXml(), 'large.pptx', PPTX_MIME),
+    /PPTX slide exceeds 2 MB/i
+  );
 });
 
 test('extractPptxText rejects decompressed slides over 2 MB', async () => {
-  const largeBuffer = Buffer.alloc(MAX_ZIP_ENTRY_DECOMPRESSED_SIZE + 1, '<p:shape><a:t>test</a:t></p:shape>');
-  await assert.rejects(() => extractPptxText(largeBuffer), /PPTX slide exceeds 2 MB/i);
+  await assert.rejects(() => extractPptxText(oversizedPptxXml()), /PPTX slide exceeds 2 MB/i);
 });
 
 test('extractPptxText rejects extracted text over 50 k characters', async () => {
-  // Similar to DOCX - test that the limit exists
-  const normalBuffer = fs.readFileSync('test/valid.pptx');
-  const result = await extractPptxText(normalBuffer);
-  assert.equal(typeof result, 'string');
+  await assert.rejects(
+    () => extractPptxText(oversizedPptxText()),
+    /PPTX extracted text exceeds maximum length/i
+  );
 });
 
 // Handler format routing tests
@@ -291,4 +381,19 @@ test('verifyMaterialBinding rejects mismatched bucketId', () => {
 
 test('verifyMaterialBinding rejects a missing material document', () => {
   assert.throws(() => verifyMaterialBinding(null, 'file-1', 'course-materials'), /Course material not found/i);
+});
+
+test('resolveMaterialDocumentBucket supplies the allowlisted bucket for live rows without bucketId', () => {
+  const resolved = resolveMaterialDocumentBucket({ $id: 'material-1', fileId: 'file-1' });
+  assert.equal(resolved.bucketId, 'course-materials');
+  assert.equal(resolved.fileId, 'file-1');
+});
+
+test('resolveMaterialDocumentBucket preserves an explicit bucketId for strict binding checks', () => {
+  const material = { $id: 'material-1', fileId: 'file-1', bucketId: 'other-bucket' };
+  assert.equal(resolveMaterialDocumentBucket(material), material);
+  assert.throws(
+    () => verifyMaterialBinding(resolveMaterialDocumentBucket(material), 'file-1', undefined),
+    /storage bucket is invalid/i
+  );
 });

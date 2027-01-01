@@ -2,10 +2,17 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../contexts/AuthContext';
-import { learningService, databaseService, COLLECTIONS, Query } from '../../services/database';
+import {
+  learningService,
+  databaseService,
+  COLLECTIONS,
+  Query,
+  assignmentsService,
+  submissionsService,
+  certificatesService,
+} from '../../services/database';
 import { profilesService } from '../../services/database/profiles';
 import { storageService, BUCKETS } from '../../services/storage';
-import { Permission, Role } from 'appwrite';
 import { generateChatReply } from '../../services/ai/chat';
 import { extractPdfText } from '../../services/ai/pdfExtract';
 import { LearningModule, Assignment, Submission, Certificate, CourseMaterial } from '../../types';
@@ -53,6 +60,9 @@ export const StudentDashboard: React.FC = () => {
   const [submittingAssignment, setSubmittingAssignment] = useState<Assignment | null>(null);
   const [submissionContent, setSubmissionContent] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [claimingCertificateId, setClaimingCertificateId] = useState<string | null>(null);
+  const submissionInFlightRef = useRef(false);
+  const certificateInFlightRef = useRef(false);
 
   // AI Tutor state
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -91,21 +101,13 @@ export const StudentDashboard: React.FC = () => {
 
       setCourses(filteredCourses);
 
-      // 4. Filter assignments to only those in enrolled courses
-      let assignmentList: Assignment[] = [];
-      if (institutionId) {
-        const allAssignments = await databaseService.listDocuments<Assignment>(
-          COLLECTIONS.ASSIGNMENTS,
-          [Query.equal('institutionId', institutionId)]
-        );
-        if (enrolledCourseIds.length > 0) {
-          assignmentList = allAssignments.filter((a) => enrolledCourseIds.includes(a.courseId || ''));
-        } else {
-          assignmentList = allAssignments;
-        }
-      } else {
-        assignmentList = await databaseService.listDocuments<Assignment>(COLLECTIONS.ASSIGNMENTS);
-      }
+      // 4. Load assignments authorized by the server, then filter to enrolled
+      // courses when the student has enrollment records.
+      const allAssignments = await assignmentsService.listAssignments();
+      const assignmentList =
+        enrolledCourseIds.length > 0
+          ? allAssignments.filter((a) => enrolledCourseIds.includes(a.courseId || ''))
+          : allAssignments;
       setAssignments(assignmentList);
 
       // 5. Filter materials to only those in enrolled courses' institutions
@@ -129,12 +131,8 @@ export const StudentDashboard: React.FC = () => {
 
       if (user) {
         const [submissionList, certificateList] = await Promise.all([
-          databaseService.listDocuments<Submission>(COLLECTIONS.SUBMISSIONS, [
-            Query.equal('studentId', user.$id),
-          ]),
-          databaseService.listDocuments<Certificate>(COLLECTIONS.CERTIFICATES, [
-            Query.equal('studentId', user.$id),
-          ]),
+          submissionsService.listStudentSubmissions(),
+          certificatesService.getStudentCertificates(),
         ]);
         setSubmissions(submissionList);
         setCertificates(certificateList);
@@ -166,24 +164,23 @@ export const StudentDashboard: React.FC = () => {
   const handleSubmitWork = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!submittingAssignment || !user || !submissionContent.trim()) return;
+    if (submissionInFlightRef.current) return;
 
+    if (getSubmission(submittingAssignment.$id)) {
+      setError('You have already submitted work for this assignment.');
+      setSubmittingAssignment(null);
+      setSubmissionContent('');
+      return;
+    }
+
+    submissionInFlightRef.current = true;
     setSubmitting(true);
+    setError(null);
     try {
-      await databaseService.createDocument(
-        COLLECTIONS.SUBMISSIONS,
-        {
-          assignmentId: submittingAssignment.$id,
-          institutionId: profile?.institutionId || '',
-          studentId: user.$id,
-          studentName: profile?.fullName || user.name || user.email,
-          content: submissionContent.trim(),
-          status: 'pending',
-          grade: '',
-          feedback: '',
-          submittedAt: new Date().toISOString(),
-        },
-        [Permission.read(Role.users()), Permission.update(Role.users())]
-      );
+      await submissionsService.createSubmission({
+        assignmentId: submittingAssignment.$id,
+        content: submissionContent.trim(),
+      });
 
       setSubmissionContent('');
       setSubmittingAssignment(null);
@@ -191,32 +188,28 @@ export const StudentDashboard: React.FC = () => {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to submit work.');
     } finally {
+      submissionInFlightRef.current = false;
       setSubmitting(false);
     }
   };
 
   const handleClaimCertificate = async (course: LearningModule) => {
-    if (!user) return;
+    if (!user || certificateInFlightRef.current) return;
 
     const alreadyClaimed = certificates.some((certificate) => certificate.courseId === course.$id);
     if (alreadyClaimed) return;
 
+    certificateInFlightRef.current = true;
+    setClaimingCertificateId(course.$id);
+    setError(null);
     try {
-      await databaseService.createDocument(
-        COLLECTIONS.CERTIFICATES,
-        {
-          studentId: user.$id,
-          studentName: profile?.fullName || user.name || user.email,
-          courseId: course.$id,
-          courseName: course.title,
-          issueDate: new Date().toISOString(),
-          certificateUrl: '',
-        },
-        [Permission.read(Role.users())]
-      );
+      await certificatesService.claimCertificate(course.$id);
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to claim certificate.');
+    } finally {
+      certificateInFlightRef.current = false;
+      setClaimingCertificateId(null);
     }
   };
 
@@ -291,7 +284,7 @@ export const StudentDashboard: React.FC = () => {
     ]);
 
     try {
-      const reply = await generateChatReply(text, 'You are a TVET tutor. Help the student learn.');
+      const reply = await generateChatReply(text, { mode: 'tutor' });
       setChatMessages((prev) => [
         ...prev,
         { id: `local-${Date.now()}-ai`, role: 'assistant', content: reply },
@@ -745,11 +738,15 @@ export const StudentDashboard: React.FC = () => {
                             <span className="text-sm font-medium">{course.title}</span>
                             <button
                               type="button"
-                              disabled={claimed}
+                              disabled={claimed || claimingCertificateId !== null}
                               onClick={() => handleClaimCertificate(course)}
                               className="rounded-lg bg-brand-teal px-3 py-2 text-xs font-bold text-slate-950 transition-opacity disabled:opacity-50"
                             >
-                              {claimed ? 'Claimed' : 'Claim Certificate'}
+                              {claimed
+                                ? 'Claimed'
+                                : claimingCertificateId === course.$id
+                                  ? 'Claiming...'
+                                  : 'Claim Certificate'}
                             </button>
                           </div>
                         );

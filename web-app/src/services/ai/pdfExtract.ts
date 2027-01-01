@@ -1,10 +1,12 @@
-import { client } from '../../lib/appwrite/client';
+import { account, client } from '../../lib/appwrite/client';
+import { resolveAppwriteFunctionId } from '../../lib/appwriteConfig';
 import { Functions } from 'appwrite';
 
 const functions = new Functions(client);
 
-const PDF_EXTRACT_FUNCTION_ID =
-  (import.meta.env.VITE_APPWRITE_PDF_EXTRACT_FUNCTION_ID as string | undefined)?.trim() || '';
+function getPdfExtractFunctionId(): string {
+  return resolveAppwriteFunctionId('pdf_extract').trim();
+}
 
 export interface PdfExtractionResult {
   success: boolean;
@@ -18,13 +20,23 @@ export async function extractPdfText(
   fileId?: string,
   bucketId?: string
 ): Promise<string> {
-  if (!PDF_EXTRACT_FUNCTION_ID) {
+  const pdfExtractFunctionId = getPdfExtractFunctionId();
+  if (!pdfExtractFunctionId) {
     throw new Error('PDF extraction function is not configured.');
   }
 
+  // Mint a fresh JWT for server-side verification regardless of whether Appwrite
+  // auto-forwards the x-appwrite-user-jwt header for this execution.
+  let jwt: string | undefined;
+  try {
+    jwt = (await account.createJWT()).jwt;
+  } catch {
+    // Let the function return 401 if Appwrite did not inject caller headers.
+  }
+
   const execution = await functions.createExecution(
-    PDF_EXTRACT_FUNCTION_ID,
-    JSON.stringify({ materialId, fileId, bucketId })
+    pdfExtractFunctionId,
+    JSON.stringify({ materialId, fileId, bucketId, ...(jwt ? { jwt } : {}) })
   );
 
   const statusCode = execution.responseStatusCode ?? 0;

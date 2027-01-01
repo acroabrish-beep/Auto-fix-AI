@@ -48,13 +48,32 @@ function jsonResponse(data, status = 200) {
   });
 }
 
-async function runChat(geminiResponse) {
+async function runChat(geminiResponse, payload = { message: 'Engine misfires under load' }, extraHeaders = {}) {
   const requestedUrls = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url, options = {}) => {
     const address = String(url);
     requestedUrls.push(address);
     if (address.includes('generativelanguage.googleapis.com')) {
       return geminiResponse;
+    }
+    if (address.endsWith('/account')) {
+      const headers = options.headers || {};
+      if (headers['X-Appwrite-JWT'] === 'valid-test-jwt') {
+        return jsonResponse({ $id: 'verified-user', email: 'user@example.test' });
+      }
+      return jsonResponse({ message: 'Invalid or expired JWT' }, 401);
+    }
+    if (address.includes('/collections/profiles/documents')) {
+      return jsonResponse({
+        documents: [
+          {
+            $id: 'profile-1',
+            userId: 'verified-user',
+            role: 'student',
+            status: 'active',
+          },
+        ],
+      });
     }
     throw new Error(`Unexpected fetch URL in test: ${address}`);
   };
@@ -66,10 +85,11 @@ async function runChat(geminiResponse) {
     req: {
       method: 'POST',
       headers: {
-        'x-appwrite-user-id': 'verified-user',
+        'x-appwrite-user-jwt': 'valid-test-jwt',
         'x-appwrite-key': 'execution-key',
+        ...extraHeaders,
       },
-      body: JSON.stringify({ message: 'Engine misfires under load' }),
+      body: JSON.stringify(payload),
     },
     res: {
       json(body, status = 200) {

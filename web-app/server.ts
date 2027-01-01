@@ -24,6 +24,7 @@ import { parsePagesFromText } from './src/core/pageText.js';
 import { PlatformError, type PlatformServices } from './server/platform/model.js';
 import { createPlatformRouter } from './server/platform/routes.js';
 import { createPlatformFromEnv } from './server/platform/appwritePlatform.js';
+import { resolveGeminiConfig } from './server/platform/runtimeConfig.js';
 
 export { parsePagesFromText as splitTextPages };
 
@@ -34,7 +35,6 @@ const MAX_MATERIAL_CHARS = 250_000;
 const MAX_QUERY_CHARS = 2_000;
 const MAX_RAG_MATERIALS = 50;
 const MAX_RAG_CHARS = 2_000_000;
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
 export interface ExtractedPage {
   page: number;
@@ -274,11 +274,12 @@ function validateQuestions(value: unknown, material: { pages: ExtractedPage[] })
 }
 
 async function suggestWithGemini(material: ReturnType<typeof readMaterial>): Promise<SuggestedQuestion[]> {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const gemini = resolveGeminiConfig();
+  const apiKey = gemini.apiKey;
   if (!apiKey) {
     throw new ApiError(
       503,
-      'Quiz suggestion is not configured on this server (GEMINI_API_KEY is missing). No questions were generated.',
+      `Quiz suggestion is not configured on this server (${gemini.error || 'GEMINI_API_KEY is missing'}). No questions were generated.`,
     );
   }
   const source = material.pages.map((page) => `--- PAGE ${page.page} ---\n${page.text}`).join('\n\n');
@@ -297,7 +298,7 @@ async function suggestWithGemini(material: ReturnType<typeof readMaterial>): Pro
   let response: globalThis.Response;
   try {
     response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(gemini.model)}:generateContent`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
@@ -414,7 +415,8 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
   app.use('/api/v1', createPlatformRouter(platform));
 
   app.get('/api/campus/health', (_request, response) => {
-    response.json({ ok: true, quizSuggestionConfigured: Boolean(process.env.GEMINI_API_KEY), model: GEMINI_MODEL });
+    const gemini = resolveGeminiConfig();
+    response.json({ ok: true, quizSuggestionConfigured: Boolean(gemini.apiKey), model: gemini.model });
   });
 
   app.post('/api/campus/extract-pdf', upload.single('file'), asyncRoute(async (request, response) => {

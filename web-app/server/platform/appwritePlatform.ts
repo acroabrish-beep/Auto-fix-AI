@@ -1,4 +1,5 @@
 import { Account, Client, Databases, ID, Query } from 'node-appwrite';
+import { resolvePlatformConfig } from './runtimeConfig.js';
 import type {
   AuditEventRecord,
   AuthVerifier,
@@ -260,42 +261,25 @@ export class AppwritePlatformStore implements PlatformStore {
 }
 
 /**
- * Builds the production Platform services from server-side environment
- * variables. Returns null when required server credentials/config are absent so
- * the API fails closed with 503 instead of falling back to client access.
+ * Builds the Platform services from environment-specific server configuration.
+ * Staging uses STAGING_APPWRITE_* only. Returns null when required configuration
+ * is absent so the API fails closed with 503 instead of falling back to client
+ * access or production identifiers.
  */
-export function createPlatformFromEnv(): PlatformServices | null {
-  const endpoint = (
-    process.env.APPWRITE_ENDPOINT ||
-    process.env.VITE_APPWRITE_ENDPOINT ||
-    'https://fra.cloud.appwrite.io/v1'
-  ).trim();
-  const projectId = (
-    process.env.APPWRITE_PROJECT_ID ||
-    process.env.VITE_APPWRITE_PROJECT_ID ||
-    ''
-  ).trim();
-  const apiKey = (
-    process.env.APPWRITE_API_KEY ||
-    process.env.AUTOFIX_APPWRITE_API_KEY ||
-    ''
-  ).trim();
-  const databaseId = (
-    process.env.APPWRITE_DATABASE_ID ||
-    process.env.VITE_APPWRITE_DATABASE_ID ||
-    'autofix-ai-db'
-  ).trim();
-
-  if (!projectId || !apiKey) return null;
+export function createPlatformFromEnv(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): PlatformServices | null {
+  const { config } = resolvePlatformConfig(env);
+  if (!config) return null;
 
   const adminClient = new Client()
-    .setEndpoint(endpoint)
-    .setProject(projectId)
-    .setKey(apiKey);
+    .setEndpoint(config.endpoint)
+    .setProject(config.projectId)
+    .setKey(config.apiKey);
   const databases = new Databases(adminClient);
   return {
-    store: new AppwritePlatformStore(databases, databaseId),
-    auth: new AppwriteJwtVerifier(endpoint, projectId),
+    store: new AppwritePlatformStore(databases, config.databaseId),
+    auth: new AppwriteJwtVerifier(config.endpoint, config.projectId),
     now: () => new Date(),
     newId: () => ID.unique(),
   };

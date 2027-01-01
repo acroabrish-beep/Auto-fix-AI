@@ -1,13 +1,16 @@
 import { account, client } from '../../lib/appwrite/client';
+import { resolveAdminActionFunctionId } from '../../lib/appwriteConfig';
 import { Functions, type Models } from 'appwrite';
 
 const functions = new Functions(client);
 
 function getServerFunctionId(): string {
-  const functionId = (import.meta.env.VITE_APPWRITE_ADMIN_FUNCTION_ID || import.meta.env.VITE_APPWRITE_DIAGNOSTIC_FUNCTION_ID || '').trim();
+  const functionId = resolveAdminActionFunctionId().trim();
 
   if (!functionId) {
-    throw new Error('The diagnostic service is not configured. Please contact your administrator.');
+    throw new Error(
+      'The administrative actions service is not configured. Please contact your administrator.'
+    );
   }
   return functionId;
 }

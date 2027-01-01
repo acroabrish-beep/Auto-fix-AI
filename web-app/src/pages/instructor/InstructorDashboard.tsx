@@ -1,10 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../contexts/AuthContext';
-import { databaseService, COLLECTIONS, Query } from '../../services/database';
+import {
+  databaseService,
+  COLLECTIONS,
+  Query,
+  assignmentsService,
+  submissionsService,
+} from '../../services/database';
 import { storageService, BUCKETS } from '../../services/storage';
-import { Permission, Role } from 'appwrite';
 import { createCourseMaterial, listCourseMaterials, validateMaterialFile } from '../../services/ai/courseMaterials';
 import { UserProfile, LearningModule, Assignment, Submission, CourseMaterial, Program } from '../../types';
 import {
@@ -51,8 +56,10 @@ export const InstructorDashboard: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [gradingSubmissionId, setGradingSubmissionId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
+  const gradingInFlightRef = useRef(false);
 
   const [assignmentForm, setAssignmentForm] = useState({
     title: '',
@@ -90,17 +97,14 @@ export const InstructorDashboard: React.FC = () => {
     );
   };
 
-  const loadAssignments = async () => {
-    if (!user) return;
-    const queries = [Query.equal('instructorId', user.$id)];
-    if (institutionId) {
-      queries.push(Query.equal('institutionId', institutionId));
-    }
-    const result = await databaseService.listDocuments<Assignment>(COLLECTIONS.ASSIGNMENTS, queries);
+  const loadAssignments = async (): Promise<Assignment[]> => {
+    if (!user) return [];
+    const result = await assignmentsService.listAssignments();
     setAssignments(result);
+    return result;
   };
 
-  const loadCourses = async () => {
+  const loadCourses = async (instructorAssignments?: Assignment[]) => {
     if (!institutionId) {
       setCourses([]);
       return;
@@ -109,25 +113,22 @@ export const InstructorDashboard: React.FC = () => {
     // Fetch all programs in the instructor's institution, then filter courses
     // whose program belongs to that institution. This prevents cross-institution
     // course/material association at the UI layer.
-    const [programs, allCourses] = await Promise.all([
+    const [programs, allCourses, currentAssignments] = await Promise.all([
       databaseService.listDocuments<Program>(COLLECTIONS.PROGRAMS, [
         Query.equal('institutionId', institutionId),
       ]),
       databaseService.listDocuments<LearningModule>(COLLECTIONS.LEARNING_MODULES),
+      instructorAssignments
+        ? Promise.resolve(instructorAssignments)
+        : assignmentsService.listAssignments(),
     ]);
 
     const programIds = new Set(programs.map((p) => p.$id));
-    let filtered = allCourses.filter((c) => programIds.has(c.programId || ''));
+    const institutionCourses = allCourses.filter((c) => programIds.has(c.programId || ''));
 
-    // additionally, filter to only courses assigned to this instructor
-    const instructorAssignments = await databaseService.listDocuments<Assignment>(
-      COLLECTIONS.ASSIGNMENTS,
-      [Query.equal('instructorId', user?.$id || '')]
-    );
-    const assignedCourseIds = new Set(instructorAssignments.map((a) => a.courseId || ''));
-    if (assignedCourseIds.size > 0) {
-      filtered = filtered.filter((c) => assignedCourseIds.has(c.$id || ''));
-    }
+    // Instructors may only see and manage courses to which they are assigned.
+    const assignedCourseIds = new Set(currentAssignments.map((a) => a.courseId || ''));
+    const filtered = institutionCourses.filter((c) => assignedCourseIds.has(c.$id || ''));
 
     setCourses(filtered);
   };
@@ -145,12 +146,7 @@ export const InstructorDashboard: React.FC = () => {
 
   const loadSubmissions = async () => {
     if (!user) return;
-    const assignmentList = await databaseService.listDocuments<Assignment>(COLLECTIONS.ASSIGNMENTS, [
-      Query.equal('instructorId', user.$id),
-    ]);
-    const assignmentIds = new Set(assignmentList.map((assignment) => assignment.$id));
-    const allSubmissions = await databaseService.listDocuments<Submission>(COLLECTIONS.SUBMISSIONS);
-    const filtered = allSubmissions.filter((submission) => assignmentIds.has(submission.assignmentId));
+    const filtered = await submissionsService.listSubmissions();
     setSubmissions(filtered);
 
     const grades: Record<string, string> = {};
@@ -177,14 +173,14 @@ export const InstructorDashboard: React.FC = () => {
         await loadStudents();
       }
       if (activeTab === 'assignments' || activeTab === 'grading') {
-        await loadAssignments();
-      }
-      if (activeTab === 'assignments') {
-        await loadCourses();
-        await loadMaterials();
-      }
-      if (activeTab === 'grading') {
-        await loadSubmissions();
+        const assignmentList = await loadAssignments();
+        if (activeTab === 'assignments') {
+          await loadCourses(assignmentList);
+          await loadMaterials();
+        }
+        if (activeTab === 'grading') {
+          await loadSubmissions();
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load instructor data.');
@@ -214,29 +210,19 @@ export const InstructorDashboard: React.FC = () => {
     }
 
     setCreating(true);
+    setFormError(null);
+    setFormSuccess(null);
     try {
-      const permissions = [
-        Permission.read(Role.users()),
-        Permission.update(Role.user(user.$id)),
-        Permission.delete(Role.user(user.$id)),
-      ];
+      const created = await assignmentsService.createAssignment({
+        title: assignmentForm.title,
+        description: assignmentForm.description,
+        courseId: assignmentForm.courseId,
+        dueDate: assignmentForm.dueDate,
+      });
 
-      await databaseService.createDocument(
-        COLLECTIONS.ASSIGNMENTS,
-        {
-          title: assignmentForm.title,
-          description: assignmentForm.description,
-          courseId: assignmentForm.courseId,
-          instructorId: user.$id,
-          institutionId: institutionId || '',
-          dueDate: assignmentForm.dueDate,
-        },
-        permissions
-      );
-
+      setAssignments((prev) => [created, ...prev.filter((item) => item.$id !== created.$id)]);
       setAssignmentForm({ title: '', description: '', courseId: '', dueDate: '' });
       setFormSuccess('Assignment created successfully.');
-      await loadAssignments();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to create assignment.');
     } finally {
@@ -280,15 +266,28 @@ export const InstructorDashboard: React.FC = () => {
   };
 
   const handleGradeSubmission = async (submission: Submission) => {
+    if (gradingInFlightRef.current) return;
+
+    gradingInFlightRef.current = true;
+    setGradingSubmissionId(submission.$id);
+    setError(null);
     try {
-      await databaseService.updateDocument(COLLECTIONS.SUBMISSIONS, submission.$id, {
-        grade: gradeInputs[submission.$id] || '',
-        feedback: feedbackInputs[submission.$id] || '',
-        status: 'graded',
-      });
-      await loadSubmissions();
+      const updated = await submissionsService.gradeSubmission(
+        submission.$id,
+        gradeInputs[submission.$id] || '',
+        feedbackInputs[submission.$id] || '',
+        'graded'
+      );
+      setSubmissions((prev) =>
+        prev.map((item) => (item.$id === updated.$id ? updated : item))
+      );
+      setGradeInputs((prev) => ({ ...prev, [updated.$id]: updated.grade || '' }));
+      setFeedbackInputs((prev) => ({ ...prev, [updated.$id]: updated.feedback || '' }));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to grade submission.');
+    } finally {
+      gradingInFlightRef.current = false;
+      setGradingSubmissionId(null);
     }
   };
 
@@ -682,10 +681,11 @@ export const InstructorDashboard: React.FC = () => {
                         <div className="mt-4 flex items-center gap-3">
                           <button
                             type="button"
+                            disabled={gradingSubmissionId !== null}
                             onClick={() => handleGradeSubmission(submission)}
-                            className="inline-flex items-center gap-2 rounded-xl bg-brand-teal px-5 py-3 text-sm font-bold text-slate-950"
+                            className="inline-flex items-center gap-2 rounded-xl bg-brand-teal px-5 py-3 text-sm font-bold text-slate-950 disabled:opacity-50"
                           >
-                            Save Grade
+                            {gradingSubmissionId === submission.$id ? 'Saving...' : 'Save Grade'}
                           </button>
                           <span className="text-xs text-slate-400">
                             Status: {submission.status}

@@ -1,0 +1,1902 @@
+{
+  "blueprint": "autofix-ai-staging-tablesdb",
+  "version": "1.1",
+  "scope": "Local staging design only. Do not create tables, attributes, indexes, or permissions remotely without separate authorization.",
+  "verification": {
+    "verifiedLiveTableCount": 25,
+    "verifiedLiveTables": [
+      "applications",
+      "assignments",
+      "audit_logs",
+      "certificates",
+      "chat_history",
+      "chat-ai-rate-limits",
+      "course_materials",
+      "departments",
+      "diagnostic_scenario_progress",
+      "diagnostic_sessions",
+      "garages",
+      "lab_attempts",
+      "learning_modules",
+      "learning_progress",
+      "payments",
+      "profiles",
+      "programs",
+      "repair_guides",
+      "repair_workflow",
+      "schools",
+      "service_records",
+      "service_reports",
+      "service_requests",
+      "submissions",
+      "vehicles"
+    ],
+    "proposedMissingLiveTables": [
+      "attendance",
+      "audit_events",
+      "enrollments",
+      "org_memberships",
+      "organizations",
+      "service_request_events"
+    ],
+    "proposedMissingLiveAttributes": {
+      "assignments": [
+        "departmentId"
+      ],
+      "learning_modules": [
+        "isPublished",
+        "departmentId",
+        "institutionId"
+      ],
+      "learning_progress": [
+        "updatedAt",
+        "completedAt"
+      ],
+      "profiles": [
+        "departmentId"
+      ],
+      "service_requests": [
+        "requesterId"
+      ]
+    },
+    "compatibilityNotes": [
+      "Live course_materials has no bucketId column. The blueprint omits bucketId; code compatibility derives the allowlisted bucket.",
+      "Live learning_progress uses studentId/courseId in its existing row while local services use userId/moduleId. Staging fixtures populate both ownership/alias fields consistently; production backfill requires separate approval.",
+      "Live lab_attempts uses a custom opaque table ID. Staging uses the logical table ID lab_attempts and configures it through VITE_STAGING_LAB_ATTEMPTS_TABLE_ID.",
+      "Live diagnostic persistence tables do not have simulated/status fields for repair_workflow/service_reports. The blueprint follows supported fields; legacy diagnostics persistence migration remains blocked.",
+      "All table IDs, attribute keys, index names, and permissions here are staging design proposals; only the verified live presence/absence facts come from Phase 2.3."
+    ]
+  },
+  "documentation": {
+    "ownershipDocumentation": "Each table documents purpose, ownership fields, row-security requirement, table/row permissions, backend authorization, local compatibility, missing attributes/indexes, and unresolved ownership questions.",
+    "permissionLayers": {
+      "tableLevel": "tablePermissions restrict which Appwrite roles can create/read/update/delete at table scope; defaults empty unless explicitly listed.",
+      "rowLevel": "rowPermissions are evaluated only when row security is enabled; owner-scoped rows use user:<owner id> or user roles where membership grants directory access.",
+      "serverSide": "Functions and Platform API always re-verify JWT, active trusted profile, role, institution/department/garage scope, and resource ownership; client query filters are never treated as security."
+    }
+  },
+  "globalRules": {
+    "rowSecurity": true,
+    "defaultTablePermissions": [],
+    "serverApiKeyBypass": "Functions and server API may use a staging-only API key; no staging API key may be shared with production.",
+    "clientIdentity": "Never trust request-body user IDs, role fields, tenant IDs, or API keys. Derive identity from verified Appwrite JWT and trusted server profile.",
+    "storage": {
+      "bucketId": "course-materials",
+      "access": "private; direct client file reads denied; pdf-extract/diagnostic-ai stream after authorization"
+    }
+  },
+  "tables": [
+    {
+      "id": "profiles",
+      "name": "Profiles",
+      "status": "verified_live_with_proposed_attributes",
+      "purpose": "Authenticated user identity, role, tenant membership pointer, contact/preferences, and profile status; trusted source for JWT/role authorization.",
+      "ownership": "userId (unique, equals auth user ID)",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "userId": "string(255)",
+        "fullName": "string(255)",
+        "email": "string(255)",
+        "role": "string(50)",
+        "avatarUrl": "string(500)",
+        "avatarFileId": "string(255)",
+        "preferredLanguage": "string(50)",
+        "institutionId": "string(255)",
+        "garageId": "string(255)",
+        "phone": "string(50)",
+        "specialization": "string(255)",
+        "status": "string(50)",
+        "createdAt": "string(50)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {
+        "departmentId": "string(255)"
+      },
+      "indexes": [
+        {
+          "key": "userId_unique",
+          "attributes": [
+            "userId"
+          ],
+          "unique": true
+        },
+        {
+          "key": "institutionId_idx",
+          "attributes": [
+            "institutionId"
+          ]
+        },
+        {
+          "key": "departmentId_idx",
+          "attributes": [
+            "departmentId"
+          ]
+        },
+        {
+          "key": "garageId_idx",
+          "attributes": [
+            "garageId"
+          ]
+        },
+        {
+          "key": "role_idx",
+          "attributes": [
+            "role"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [
+          "user:<owner userId>"
+        ],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "diagnostic-ai (profile/admin mutations), admin-actions (role/status admin), plus read-only server profile verification by chat-ai, department-actions, education-actions, pdf-extract, and Platform API.",
+      "localSchemaCompatibility": "Compatible with local code once proposed departmentId is added; functions read userId, role, institutionId, departmentId, garageId, status.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [
+          "departmentId"
+        ],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm whether department_admin scope is single departmentId only and whether profiles can belong to multiple organizations/departments.",
+      "notes": "Profile reads are owner-only. All writes go through diagnostic-ai/admin-actions with JWT verification; role/tenant fields are server-only."
+    },
+    {
+      "id": "learning_modules",
+      "name": "Learning Modules",
+      "status": "verified_live_with_proposed_attributes",
+      "purpose": "LMS course/module catalog with publish/draft state and institution/department/program ownership.",
+      "ownership": "institutionId/departmentId via program hierarchy; central modules have null tenant scope",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "title": "string(255)",
+        "description": "string(10000)",
+        "translations": "string(50000)",
+        "programId": "string(255)",
+        "category": "string(100)",
+        "level": "string(50)",
+        "content": "string(50000)",
+        "imageUrl": "string(500)",
+        "createdAt": "string(50)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {
+        "isPublished": "boolean",
+        "institutionId": "string(255)",
+        "departmentId": "string(255)"
+      },
+      "indexes": [
+        {
+          "key": "programId_idx",
+          "attributes": [
+            "programId"
+          ]
+        },
+        {
+          "key": "institutionId_idx",
+          "attributes": [
+            "institutionId"
+          ]
+        },
+        {
+          "key": "departmentId_idx",
+          "attributes": [
+            "departmentId"
+          ]
+        },
+        {
+          "key": "isPublished_idx",
+          "attributes": [
+            "isPublished"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [
+          "users (published rows only)"
+        ],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "education-actions (LMS reads/writes), department-actions (department reads), diagnostic-ai (course context), pdf-extract (course context read).",
+      "localSchemaCompatibility": "Local readers compatible; proposed isPublished/institutionId/departmentId are required for draft restriction and tenant scoping.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [
+          "isPublished",
+          "institutionId",
+          "departmentId"
+        ],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Define who owns central modules (global_admin/tvet_admin) versus institution/department modules; staging represents central modules with null institution/department.",
+      "notes": "Published rows receive read(\"users\") row permission; draft rows receive no client permissions. All writes are server/admin only."
+    },
+    {
+      "id": "learning_progress",
+      "name": "Learning Progress",
+      "status": "verified_live_with_proposed_attributes",
+      "purpose": "Per-student module progress and completion records; canonical userId/moduleId with legacy studentId/courseId aliases.",
+      "ownership": "userId (canonical); studentId legacy alias must map to the same synthetic user",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "studentId": "string(255)",
+        "courseId": "string(255)",
+        "progressPercentage": "float",
+        "status": "string(50)",
+        "userId": "string(255)",
+        "moduleId": "string(255)",
+        "progressPercent": "float",
+        "completed": "boolean",
+        "startedAt": "string(50)"
+      },
+      "proposedAttributes": {
+        "updatedAt": "string(50)",
+        "completedAt": "string(50)"
+      },
+      "indexes": [
+        {
+          "key": "userId_moduleId_idx",
+          "attributes": [
+            "userId",
+            "moduleId"
+          ]
+        },
+        {
+          "key": "studentId_courseId_idx",
+          "attributes": [
+            "studentId",
+            "courseId"
+          ]
+        },
+        {
+          "key": "status_idx",
+          "attributes": [
+            "status"
+          ]
+        }
+      ],
+      "tablePermissions": [
+        "create(\"users\")"
+      ],
+      "rowPermissions": {
+        "create": [
+          "table create role; server sets owner"
+        ],
+        "read": [
+          "user:<owner userId>"
+        ],
+        "update": [
+          "user:<owner userId>"
+        ],
+        "delete": []
+      },
+      "backendAuthorization": "department-actions (department reads), diagnostic-ai (enrollment context); direct client access limited to owner rows per ACL.",
+      "localSchemaCompatibility": "Not fully compatible: local readers/writers disagree on studentId/courseId versus userId/moduleId; staging fixtures populate both alias pairs.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [
+          "updatedAt",
+          "completedAt"
+        ],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Decide canonical field migration and whether legacy aliases remain writable after migration.",
+      "notes": "Staging fixtures set userId and studentId to the same synthetic auth user ID and moduleId/courseId consistently so both legacy and hardened readers can be tested. Production ownership migration remains blocked."
+    },
+    {
+      "id": "enrollments",
+      "name": "Enrollments",
+      "status": "proposed_missing_live",
+      "purpose": "Student-to-course enrollment records with institution/department scope.",
+      "ownership": "studentId (must equal verified student auth user ID); scoped by institutionId/departmentId",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "studentId": "string(255)",
+        "courseId": "string(255)",
+        "institutionId": "string(255)",
+        "departmentId": "string(255)",
+        "status": "string(50)",
+        "enrolledAt": "string(50)",
+        "updatedAt": "string(50)",
+        "completedAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "studentId_courseId_unique",
+          "attributes": [
+            "studentId",
+            "courseId"
+          ],
+          "unique": true
+        },
+        {
+          "key": "institutionId_idx",
+          "attributes": [
+            "institutionId"
+          ]
+        },
+        {
+          "key": "departmentId_idx",
+          "attributes": [
+            "departmentId"
+          ]
+        },
+        {
+          "key": "courseId_idx",
+          "attributes": [
+            "courseId"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "diagnostic-ai (enrollment mutations/reads), department-actions (department-scoped reads).",
+      "localSchemaCompatibility": "Proposed missing-live table; matches local hardened enrollment fields studentId/courseId/institutionId/departmentId/status.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm enrollment granularity (course vs program) and whether department admins may enroll cross-department students.",
+      "notes": "Server-only via diagnostic-ai enrollment actions."
+    },
+    {
+      "id": "attendance",
+      "name": "Attendance",
+      "status": "proposed_missing_live",
+      "purpose": "Department-scoped student attendance records per course/date.",
+      "ownership": "studentId; scoped by institutionId/departmentId/courseId",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "studentId": "string(255)",
+        "courseId": "string(255)",
+        "departmentId": "string(255)",
+        "institutionId": "string(255)",
+        "instructorId": "string(255)",
+        "attendanceDate": "string(50)",
+        "date": "string(50)",
+        "status": "string(50)",
+        "notes": "string(1000)",
+        "createdAt": "string(50)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "departmentId_attendanceDate_idx",
+          "attributes": [
+            "departmentId",
+            "attendanceDate"
+          ]
+        },
+        {
+          "key": "studentId_attendanceDate_idx",
+          "attributes": [
+            "studentId",
+            "attendanceDate"
+          ]
+        },
+        {
+          "key": "courseId_idx",
+          "attributes": [
+            "courseId"
+          ]
+        },
+        {
+          "key": "institutionId_idx",
+          "attributes": [
+            "institutionId"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "department-actions (attendance reads/summary/writes).",
+      "localSchemaCompatibility": "Proposed missing-live table; attendanceDate is canonical for department-actions and date mirrors the legacy frontend alias.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm attendanceDate versus legacy date as source of truth and department/course ownership.",
+      "notes": "Server-only via department-actions; attendanceDate is canonical for department-actions, date mirrors legacy frontend field for staged compatibility testing."
+    },
+    {
+      "id": "departments",
+      "name": "Departments",
+      "status": "verified_live",
+      "purpose": "Institution departments and optional department head.",
+      "ownership": "institutionId -> schools.id; headId -> profiles.id (optional)",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "name": "string(255)",
+        "institutionId": "string(255)",
+        "headId": "string(255)",
+        "createdAt": "string(50)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "institutionId_idx",
+          "attributes": [
+            "institutionId"
+          ]
+        },
+        {
+          "key": "headId_idx",
+          "attributes": [
+            "headId"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [
+          "users"
+        ],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "department-actions, education-actions, and diagnostic-ai read scope; admin-actions/diagnostic-ai provisioning paths where implemented.",
+      "localSchemaCompatibility": "Compatible directory schema; local functions resolve departmentId/institutionId and optional headId.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm provisioning role for department creation and whether headId must reference a department_admin profile.",
+      "notes": "Directory read only; writes server/admin only."
+    },
+    {
+      "id": "programs",
+      "name": "Programs",
+      "status": "verified_live",
+      "purpose": "Academic programs under institutions and departments.",
+      "ownership": "departmentId -> departments.id; institutionId -> schools.id",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "name": "string(255)",
+        "departmentId": "string(255)",
+        "institutionId": "string(255)",
+        "level": "string(50)",
+        "createdAt": "string(50)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "departmentId_idx",
+          "attributes": [
+            "departmentId"
+          ]
+        },
+        {
+          "key": "institutionId_idx",
+          "attributes": [
+            "institutionId"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [
+          "users"
+        ],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "education-actions, department-actions, diagnostic-ai, and pdf-extract read/context checks; writes server/admin only.",
+      "localSchemaCompatibility": "Compatible with local programId/departmentId/institutionId lookups.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm institution/department ownership and who may mutate the program catalog.",
+      "notes": "Directory read only; writes server/admin only."
+    },
+    {
+      "id": "assignments",
+      "name": "Assignments",
+      "status": "verified_live_with_proposed_attributes",
+      "purpose": "LMS assignments linked to courses, instructors, institutions, and departments.",
+      "ownership": "instructorId; institutionId; departmentId (proposed)",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "title": "string(255)",
+        "description": "string(10000)",
+        "courseId": "string(255)",
+        "instructorId": "string(255)",
+        "dueDate": "string(50)",
+        "institutionId": "string(255)",
+        "createdAt": "string(50)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {
+        "departmentId": "string(255)"
+      },
+      "indexes": [
+        {
+          "key": "courseId_idx",
+          "attributes": [
+            "courseId"
+          ]
+        },
+        {
+          "key": "instructorId_idx",
+          "attributes": [
+            "instructorId"
+          ]
+        },
+        {
+          "key": "institutionId_idx",
+          "attributes": [
+            "institutionId"
+          ]
+        },
+        {
+          "key": "departmentId_idx",
+          "attributes": [
+            "departmentId"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "education-actions (assignment lifecycle and submissions), department-actions (department lists/context).",
+      "localSchemaCompatibility": "Compatible with local assignment fields; proposed departmentId is required for cross-department enforcement.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [
+          "departmentId"
+        ],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm multi-instructor ownership and department derivation when more than one instructor is involved.",
+      "notes": "Server-only through education-actions."
+    },
+    {
+      "id": "submissions",
+      "name": "Submissions",
+      "status": "verified_live",
+      "purpose": "Private student assignment submissions and grading state.",
+      "ownership": "studentId; assignmentId; institutionId; private record",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "assignmentId": "string(255)",
+        "studentId": "string(255)",
+        "studentName": "string(255)",
+        "content": "string(50000)",
+        "status": "string(50)",
+        "grade": "float",
+        "feedback": "string(10000)",
+        "submittedAt": "string(50)",
+        "institutionId": "string(255)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "assignmentId_studentId_unique",
+          "attributes": [
+            "assignmentId",
+            "studentId"
+          ],
+          "unique": true
+        },
+        {
+          "key": "studentId_idx",
+          "attributes": [
+            "studentId"
+          ]
+        },
+        {
+          "key": "assignmentId_idx",
+          "attributes": [
+            "assignmentId"
+          ]
+        },
+        {
+          "key": "institutionId_idx",
+          "attributes": [
+            "institutionId"
+          ]
+        },
+        {
+          "key": "status_idx",
+          "attributes": [
+            "status"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "education-actions (create/read/update/grade), department-actions (department results read).",
+      "localSchemaCompatibility": "Compatible with local fields; composite assignmentId+studentId unique index supports duplicate prevention.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm whether resubmission updates one row or creates attempt rows; staging design permits one private row per assignment/student.",
+      "notes": "Server-only through education-actions; unique composite index backs duplicate-submission checks. Private rows must never receive read(\"users\") ACLs."
+    },
+    {
+      "id": "certificates",
+      "name": "Certificates",
+      "status": "verified_live",
+      "purpose": "Private issued/claimed course certificates owned by a student.",
+      "ownership": "studentId; courseId; institution inferred through course/profile",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "studentId": "string(255)",
+        "studentName": "string(255)",
+        "courseId": "string(255)",
+        "courseName": "string(255)",
+        "issueDate": "string(50)",
+        "certificateUrl": "string(1000)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "studentId_courseId_unique",
+          "attributes": [
+            "studentId",
+            "courseId"
+          ],
+          "unique": true
+        },
+        {
+          "key": "studentId_idx",
+          "attributes": [
+            "studentId"
+          ]
+        },
+        {
+          "key": "courseId_idx",
+          "attributes": [
+            "courseId"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "education-actions (list/get/claim with student/instructor/admin policy).",
+      "localSchemaCompatibility": "Compatible with local studentId/courseId/certificateUrl fields; private server-only ACLs required.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm certificate issue/claim eligibility policy and whether claimed certificates are immutable.",
+      "notes": "Server-only through education-actions; certificates are private to studentId."
+    },
+    {
+      "id": "course_materials",
+      "name": "Course Materials",
+      "status": "verified_live",
+      "purpose": "Institution-owned course material metadata linked to private storage files.",
+      "ownership": "courseId -> learning_modules; institutionId; instructorId; storage fileId",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "title": "string(255)",
+        "description": "string(10000)",
+        "fileId": "string(255)",
+        "courseId": "string(255)",
+        "institutionId": "string(255)",
+        "instructorId": "string(255)",
+        "createdAt": "string(50)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "courseId_idx",
+          "attributes": [
+            "courseId"
+          ]
+        },
+        {
+          "key": "institutionId_idx",
+          "attributes": [
+            "institutionId"
+          ]
+        },
+        {
+          "key": "instructorId_idx",
+          "attributes": [
+            "instructorId"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "diagnostic-ai (material metadata and file permission updates), pdf-extract (metadata/file reads), education-actions (course context read).",
+      "localSchemaCompatibility": "Compatible when bucketId is absent in staging v1; code derives allow-listed course-materials bucket. Course/institution binding checked server-side.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm whether bucketId should be added later and whether multiple buckets are allowed; do not invent live values.",
+      "notes": "No bucketId attribute in staging v1 to mirror live and exercise allowlisted bucket derivation. Access only through diagnostic-ai/pdf-extract."
+    },
+    {
+      "id": "schools",
+      "name": "Schools",
+      "status": "verified_live",
+      "purpose": "TVET institution directory and ownership records.",
+      "ownership": "adminId -> profiles.id; institutionId of org maps to sourceId",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "name": "string(255)",
+        "adminId": "string(255)",
+        "address": "string(500)",
+        "phone": "string(50)",
+        "status": "string(50)",
+        "createdAt": "string(50)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "adminId_idx",
+          "attributes": [
+            "adminId"
+          ]
+        },
+        {
+          "key": "status_idx",
+          "attributes": [
+            "status"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [
+          "users"
+        ],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "admin-actions (institution/application administration), diagnostic-ai (tenant resolution), department-actions (institution scope).",
+      "localSchemaCompatibility": "Compatible directory fields; synthetic fixtures set adminId and organization sourceId mapping.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm adminId ownership and mapping between legacy school IDs and organization sourceId.",
+      "notes": "Directory read only; writes server/admin only; synthetic fixtures must populate adminId."
+    },
+    {
+      "id": "garages",
+      "name": "Garages",
+      "status": "verified_live",
+      "purpose": "Garage directory and ownership records.",
+      "ownership": "ownerId -> profiles.id; organization sourceId mapping",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "name": "string(255)",
+        "ownerId": "string(255)",
+        "address": "string(500)",
+        "phone": "string(50)",
+        "status": "string(50)",
+        "createdAt": "string(50)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "ownerId_idx",
+          "attributes": [
+            "ownerId"
+          ]
+        },
+        {
+          "key": "status_idx",
+          "attributes": [
+            "status"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [
+          "users"
+        ],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "admin-actions (garage admin/provisioning), diagnostic-ai (tenant resolution), Platform API server (service workflows).",
+      "localSchemaCompatibility": "Compatible with ownerId/status fields; synthetic fixtures populate ownerId and organization sourceId mapping.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm ownerId/organization mapping and whether a garage can have multiple administrators/mechanics.",
+      "notes": "Directory read only; writes server/admin only; synthetic fixtures must populate ownerId."
+    },
+    {
+      "id": "applications",
+      "name": "Applications",
+      "status": "verified_live",
+      "purpose": "School and garage onboarding applications with applicant ownership and review status.",
+      "ownership": "applicantId; type school/garage",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "applicantId": "string(255)",
+        "type": "string(50)",
+        "status": "string(50)",
+        "institutionName": "string(255)",
+        "garageName": "string(255)",
+        "message": "string(5000)",
+        "createdAt": "string(50)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "applicantId_idx",
+          "attributes": [
+            "applicantId"
+          ]
+        },
+        {
+          "key": "type_status_idx",
+          "attributes": [
+            "type",
+            "status"
+          ]
+        }
+      ],
+      "tablePermissions": [
+        "create(\"users\")"
+      ],
+      "rowPermissions": {
+        "create": [
+          "users (owner set server-side or by applicantId)"
+        ],
+        "read": [
+          "user:<owner applicantId>"
+        ],
+        "update": [
+          "user:<owner applicantId>"
+        ],
+        "delete": []
+      },
+      "backendAuthorization": "admin-actions (approve/reject/admin), diagnostic-ai (application/profile provisioning).",
+      "localSchemaCompatibility": "Compatible with local ownership/status fields; processed-application state must remain server-enforced.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm whether applicants may edit applications after submission and who owns review notes.",
+      "notes": "Applicant can read own application; approval/role changes only through admin-actions."
+    },
+    {
+      "id": "vehicles",
+      "name": "Vehicles",
+      "status": "verified_live",
+      "purpose": "Owner-scoped vehicle profiles used by workshops, diagnostics, and service workflows.",
+      "ownership": "userId; institutionId optional",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "userId": "string(255)",
+        "institutionId": "string(255)",
+        "make": "string(255)",
+        "model": "string(255)",
+        "year": "string(50)",
+        "engine": "string(255)",
+        "fuelType": "string(50)",
+        "transmission": "string(50)",
+        "mileage": "string(50)",
+        "imageUrl": "string(500)",
+        "createdAt": "string(50)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "userId_idx",
+          "attributes": [
+            "userId"
+          ]
+        },
+        {
+          "key": "institutionId_idx",
+          "attributes": [
+            "institutionId"
+          ]
+        }
+      ],
+      "tablePermissions": [
+        "create(\"users\")"
+      ],
+      "rowPermissions": {
+        "create": [
+          "users"
+        ],
+        "read": [
+          "user:<owner userId>"
+        ],
+        "update": [
+          "user:<owner userId>"
+        ],
+        "delete": [
+          "user:<owner userId>"
+        ]
+      },
+      "backendAuthorization": "Platform API server (service-request vehicle ownership), diagnostic-ai (diagnostic context); direct client access limited to owner rows.",
+      "localSchemaCompatibility": "Compatible with local vehicle fields and owner-scoped services.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm ownership transfer semantics and how historical service requests preserve the original requester.",
+      "notes": "Owner CRUD; vehicle ownership feeds service-request requester authorization."
+    },
+    {
+      "id": "diagnostic_sessions",
+      "name": "Diagnostic Sessions",
+      "status": "verified_live",
+      "purpose": "Owner-scoped AI Diagnostics session records.",
+      "ownership": "userId; institutionId; vehicleId",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "userId": "string(255)",
+        "institutionId": "string(255)",
+        "vehicleId": "string(255)",
+        "title": "string(255)",
+        "symptoms": "string(5000)",
+        "conversationData": "string(50000)",
+        "diagnosisData": "string(50000)",
+        "createdAt": "string(50)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "userId_idx",
+          "attributes": [
+            "userId"
+          ]
+        },
+        {
+          "key": "vehicleId_idx",
+          "attributes": [
+            "vehicleId"
+          ]
+        },
+        {
+          "key": "institutionId_idx",
+          "attributes": [
+            "institutionId"
+          ]
+        }
+      ],
+      "tablePermissions": [
+        "create(\"users\")"
+      ],
+      "rowPermissions": {
+        "create": [
+          "users"
+        ],
+        "read": [
+          "user:<owner userId>"
+        ],
+        "update": [
+          "user:<owner userId>"
+        ],
+        "delete": [
+          "user:<owner userId>"
+        ]
+      },
+      "backendAuthorization": "diagnostic-ai (diagnostic execution/persistence authorization); direct client owner CRUD per ACL.",
+      "localSchemaCompatibility": "Compatible with local diagnostic session fields.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm retention and whether instructors or institution admins may ever access student diagnostic sessions.",
+      "notes": "AI Diagnostics persistence remains owner-scoped; AI execution remains in diagnostic-ai."
+    },
+    {
+      "id": "diagnostic_scenario_progress",
+      "name": "Diagnostic Scenario Progress",
+      "status": "verified_live",
+      "purpose": "Owner-scoped progress for diagnostic training scenarios.",
+      "ownership": "userId; vehicleId; scenarioId",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "userId": "string(255)",
+        "vehicleId": "string(255)",
+        "scenarioId": "string(255)",
+        "progressData": "string(50000)",
+        "status": "string(50)",
+        "createdAt": "string(50)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "userId_scenarioId_idx",
+          "attributes": [
+            "userId",
+            "scenarioId"
+          ]
+        },
+        {
+          "key": "vehicleId_idx",
+          "attributes": [
+            "vehicleId"
+          ]
+        },
+        {
+          "key": "userId_idx",
+          "attributes": [
+            "userId"
+          ]
+        }
+      ],
+      "tablePermissions": [
+        "create(\"users\")"
+      ],
+      "rowPermissions": {
+        "create": [
+          "users"
+        ],
+        "read": [
+          "user:<owner userId>"
+        ],
+        "update": [
+          "user:<owner userId>"
+        ],
+        "delete": [
+          "user:<owner userId>"
+        ]
+      },
+      "backendAuthorization": "Workshop/diagnostic server should authorize owner progress; no dedicated function currently owns all legacy writes; direct client owner CRUD per ACL.",
+      "localSchemaCompatibility": "Compatible fields but legacy helper writes unsupported simulated/status fields; helper must not be deployed as-is.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm canonical persistence schema and removal of legacy unsupported fields.",
+      "notes": "Legacy helper writes simulated field not present; do not deploy helper as-is."
+    },
+    {
+      "id": "repair_guides",
+      "name": "Repair Guides",
+      "status": "verified_live",
+      "purpose": "Shared repair guide library content.",
+      "ownership": "shared library; admin/server writes",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "title": "string(255)",
+        "category": "string(100)",
+        "difficulty": "string(50)",
+        "summary": "string(5000)",
+        "content": "string(100000)",
+        "imageUrl": "string(500)",
+        "createdAt": "string(50)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "category_idx",
+          "attributes": [
+            "category"
+          ]
+        },
+        {
+          "key": "difficulty_idx",
+          "attributes": [
+            "difficulty"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [
+          "users"
+        ],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "Authenticated directory read; server/admin write path only.",
+      "localSchemaCompatibility": "Compatible with local guide reads; no client writes.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm curator/author ownership and which role may publish shared guides.",
+      "notes": "Signed-in users read; server/admin writes only."
+    },
+    {
+      "id": "repair_workflow",
+      "name": "Repair Workflow",
+      "status": "verified_live",
+      "purpose": "Owner-scoped repair workflow state and checklists.",
+      "ownership": "userId; vehicleId; workflowId",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "userId": "string(255)",
+        "vehicleId": "string(255)",
+        "workflowId": "string(255)",
+        "workflowData": "string(50000)",
+        "status": "string(50)",
+        "createdAt": "string(50)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "userId_workflowId_idx",
+          "attributes": [
+            "userId",
+            "workflowId"
+          ]
+        },
+        {
+          "key": "vehicleId_idx",
+          "attributes": [
+            "vehicleId"
+          ]
+        }
+      ],
+      "tablePermissions": [
+        "create(\"users\")"
+      ],
+      "rowPermissions": {
+        "create": [
+          "users"
+        ],
+        "read": [
+          "user:<owner userId>"
+        ],
+        "update": [
+          "user:<owner userId>"
+        ],
+        "delete": [
+          "user:<owner userId>"
+        ]
+      },
+      "backendAuthorization": "Workshop/diagnostic server should authorize owner workflow; direct client owner CRUD per ACL pending migration.",
+      "localSchemaCompatibility": "Partially compatible: legacy helper writes simulated/status fields not present; staging blueprint excludes unsupported fields.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm owner/institution visibility and canonical workflow schema versus legacy fields.",
+      "notes": "Legacy helper writes simulated field not present; migration blocked."
+    },
+    {
+      "id": "service_records",
+      "name": "Service Records",
+      "status": "verified_live",
+      "purpose": "Vehicle service history records scoped to owners, garages, and mechanics.",
+      "ownership": "userId; vehicleId; garageId; mechanicId",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "userId": "string(255)",
+        "vehicleId": "string(255)",
+        "garageId": "string(255)",
+        "mechanicId": "string(255)",
+        "serviceDate": "string(50)",
+        "description": "string(10000)",
+        "cost": "float",
+        "status": "string(50)",
+        "notes": "string(5000)",
+        "createdAt": "string(50)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "userId_idx",
+          "attributes": [
+            "userId"
+          ]
+        },
+        {
+          "key": "vehicleId_idx",
+          "attributes": [
+            "vehicleId"
+          ]
+        },
+        {
+          "key": "garageId_idx",
+          "attributes": [
+            "garageId"
+          ]
+        },
+        {
+          "key": "mechanicId_idx",
+          "attributes": [
+            "mechanicId"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "Platform API server (garage/mechanic/owner service-record authorization) \u2014 server-only staging design.",
+      "localSchemaCompatibility": "Compatible fields; direct client broad access is not approved for staging.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm garage versus owner versus mechanic visibility and immutable history requirements.",
+      "notes": "Staging design routes garage/mechanic access through server APIs; no broad client ACLs."
+    },
+    {
+      "id": "service_reports",
+      "name": "Service Reports",
+      "status": "verified_live",
+      "purpose": "Owner-scoped diagnostic/service reports.",
+      "ownership": "userId; vehicleId; reportId",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "userId": "string(255)",
+        "vehicleId": "string(255)",
+        "reportId": "string(255)",
+        "title": "string(255)",
+        "reportData": "string(50000)",
+        "createdAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "userId_reportId_idx",
+          "attributes": [
+            "userId",
+            "reportId"
+          ]
+        },
+        {
+          "key": "vehicleId_idx",
+          "attributes": [
+            "vehicleId"
+          ]
+        },
+        {
+          "key": "userId_idx",
+          "attributes": [
+            "userId"
+          ]
+        }
+      ],
+      "tablePermissions": [
+        "create(\"users\")"
+      ],
+      "rowPermissions": {
+        "create": [
+          "users"
+        ],
+        "read": [
+          "user:<owner userId>"
+        ],
+        "update": [
+          "user:<owner userId>"
+        ],
+        "delete": [
+          "user:<owner userId>"
+        ]
+      },
+      "backendAuthorization": "Server/workshop report persistence should authorize owner access; legacy client helper remains restricted.",
+      "localSchemaCompatibility": "Partially compatible: legacy helper writes unsupported status/simulated fields; staging uses supported fields only.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm report sharing policy and canonical schema versus legacy fields.",
+      "notes": "Legacy helper writes unsupported status/simulated fields; migration blocked."
+    },
+    {
+      "id": "service_requests",
+      "name": "Service Requests",
+      "status": "verified_live_with_proposed_attributes",
+      "purpose": "Garage service requests linking requester, vehicle, garage, and assigned mechanic.",
+      "ownership": "requesterId (proposed); vehicleId; garageId; assignedMechanicId",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "title": "string(255)",
+        "description": "string(10000)",
+        "vehicleId": "string(255)",
+        "garageId": "string(255)",
+        "status": "string(50)",
+        "createdAt": "string(50)",
+        "assignedMechanicId": "string(255)",
+        "finalCost": "float",
+        "notes": "string(5000)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {
+        "requesterId": "string(255)"
+      },
+      "indexes": [
+        {
+          "key": "vehicleId_idx",
+          "attributes": [
+            "vehicleId"
+          ]
+        },
+        {
+          "key": "garageId_idx",
+          "attributes": [
+            "garageId"
+          ]
+        },
+        {
+          "key": "requesterId_idx",
+          "attributes": [
+            "requesterId"
+          ]
+        },
+        {
+          "key": "assignedMechanicId_idx",
+          "attributes": [
+            "assignedMechanicId"
+          ]
+        },
+        {
+          "key": "status_idx",
+          "attributes": [
+            "status"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "Platform API server (/api/v1/service-requests) using org/garage/mechanic membership checks; server sets requesterId/garageId/assignment fields.",
+      "localSchemaCompatibility": "Compatible after proposed requesterId is added; local server code already expects requester ownership semantics.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [
+          "requesterId"
+        ],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm requesterId source/backfill and whether multiple mechanics can be assigned; staging assumes one assignedMechanicId.",
+      "notes": "Server-only through /api/v1 Platform API. requesterId must be derived server-side from vehicle owner/session; production migration/backfill requires approval."
+    },
+    {
+      "id": "chat_history",
+      "name": "Chat History",
+      "status": "verified_live",
+      "purpose": "Owner-scoped AI Tutor conversation history.",
+      "ownership": "userId; institutionId",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "userId": "string(255)",
+        "institutionId": "string(255)",
+        "sessionId": "string(255)",
+        "title": "string(255)",
+        "messages": "string(100000)",
+        "createdAt": "string(50)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "userId_idx",
+          "attributes": [
+            "userId"
+          ]
+        },
+        {
+          "key": "institutionId_idx",
+          "attributes": [
+            "institutionId"
+          ]
+        },
+        {
+          "key": "sessionId_idx",
+          "attributes": [
+            "sessionId"
+          ]
+        }
+      ],
+      "tablePermissions": [
+        "create(\"users\")"
+      ],
+      "rowPermissions": {
+        "create": [
+          "users"
+        ],
+        "read": [
+          "user:<owner userId>"
+        ],
+        "update": [
+          "user:<owner userId>"
+        ],
+        "delete": [
+          "user:<owner userId>"
+        ]
+      },
+      "backendAuthorization": "chat-ai performs authenticated AI calls but does not store history; client owner CRUD per ACL with server-derived identity required for AI requests.",
+      "localSchemaCompatibility": "Compatible with local chat history fields.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm institution scoping/retention and whether staff may access student chats; staging keeps owner-only.",
+      "notes": "Owner-only chat history."
+    },
+    {
+      "id": "chat-ai-rate-limits",
+      "name": "Chat AI Rate Limits",
+      "status": "verified_live",
+      "purpose": "Server-only persistent rate-limit counters for chat-ai.",
+      "ownership": "server-only row keyed by deterministic hash of userId+window",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "count": "integer",
+        "windowEnd": "integer",
+        "createdAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "windowEnd_idx",
+          "attributes": [
+            "windowEnd"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "chat-ai only, using staging server API key; no client permission.",
+      "localSchemaCompatibility": "Compatible with chat-ai TablesDB row counter code; table ID must match chat-ai-rate-limits.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm retention/TTL and rate-limit key scope; current code keys per user/window.",
+      "notes": "Used by chat-ai with staging API key; no client access. Table ID includes hyphens and must match function constant chat-ai-rate-limits."
+    },
+    {
+      "id": "audit_logs",
+      "name": "Audit Logs",
+      "status": "verified_live",
+      "purpose": "Server-only security and administrative audit log entries.",
+      "ownership": "actorId; server-only",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "actorId": "string(255)",
+        "action": "string(100)",
+        "targetType": "string(100)",
+        "targetId": "string(255)",
+        "metadata": "string(50000)",
+        "timestamp": "string(50)",
+        "createdAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "actorId_idx",
+          "attributes": [
+            "actorId"
+          ]
+        },
+        {
+          "key": "action_idx",
+          "attributes": [
+            "action"
+          ]
+        },
+        {
+          "key": "timestamp_idx",
+          "attributes": [
+            "timestamp"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "admin-actions/diagnostic-ai server writes; no client read access.",
+      "localSchemaCompatibility": "Compatible with local audit writes; broad legacy client ACLs are not approved.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm immutable retention and whether institution admins may read scoped audit logs.",
+      "notes": "Server-only writes/read."
+    },
+    {
+      "id": "organizations",
+      "name": "Organizations",
+      "status": "proposed_missing_live",
+      "purpose": "Tenant organization records for schools and garages.",
+      "ownership": "sourceId -> schools.id or garages.id; type; server-managed",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "name": "string(255)",
+        "type": "string(50)",
+        "sourceId": "string(255)",
+        "status": "string(50)",
+        "createdAt": "string(50)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "sourceId_type_unique",
+          "attributes": [
+            "sourceId",
+            "type"
+          ],
+          "unique": true
+        },
+        {
+          "key": "type_status_idx",
+          "attributes": [
+            "type",
+            "status"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "admin-actions (provisioning), diagnostic-ai (tenant resolution/provisioning), Platform API server (membership/tenant checks).",
+      "localSchemaCompatibility": "Proposed missing-live table required by local admin/diagnostic/server tenant code.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm sourceId uniqueness across school/garage types and lifecycle status ownership.",
+      "notes": "Required by admin-actions, diagnostic-ai, and server Platform API."
+    },
+    {
+      "id": "org_memberships",
+      "name": "Organization Memberships",
+      "status": "proposed_missing_live",
+      "purpose": "User-to-organization membership and status records for tenant authorization.",
+      "ownership": "userId; orgId; role; membership status",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "userId": "string(255)",
+        "orgId": "string(255)",
+        "role": "string(50)",
+        "status": "string(50)",
+        "createdAt": "string(50)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "userId_orgId_unique",
+          "attributes": [
+            "userId",
+            "orgId"
+          ],
+          "unique": true
+        },
+        {
+          "key": "orgId_role_status_idx",
+          "attributes": [
+            "orgId",
+            "role",
+            "status"
+          ]
+        },
+        {
+          "key": "userId_idx",
+          "attributes": [
+            "userId"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "admin-actions (provisioning/membership), diagnostic-ai (membership reads/updates), Platform API server (garage/institution scope).",
+      "localSchemaCompatibility": "Proposed missing-live table required by local provisioning and Platform API authorization.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm whether org_memberships is the source of truth for tenant scope and how status stays synchronized with profiles.",
+      "notes": "Server-managed tenant membership; used by Platform API and provisioning actions."
+    },
+    {
+      "id": "service_request_events",
+      "name": "Service Request Events",
+      "status": "proposed_missing_live",
+      "purpose": "Append-only service request event history.",
+      "ownership": "requestId; actorId; garageId; organizationId",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "requestId": "string(255)",
+        "organizationId": "string(255)",
+        "garageId": "string(255)",
+        "actorId": "string(255)",
+        "eventType": "string(100)",
+        "payload": "string(50000)",
+        "createdAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "requestId_createdAt_idx",
+          "attributes": [
+            "requestId",
+            "createdAt"
+          ]
+        },
+        {
+          "key": "organizationId_idx",
+          "attributes": [
+            "organizationId"
+          ]
+        },
+        {
+          "key": "garageId_idx",
+          "attributes": [
+            "garageId"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "Platform API server (append-only writes; scoped reads).",
+      "localSchemaCompatibility": "Proposed missing-live table required by documented Platform API event flow.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm event retention and authorized readers (owner, garage admin, assigned mechanic).",
+      "notes": "Append-only service-request history; server-only via Platform API."
+    },
+    {
+      "id": "audit_events",
+      "name": "Audit Events",
+      "status": "proposed_missing_live",
+      "purpose": "Append-only Platform API/security audit events.",
+      "ownership": "actorId; organizationId; resourceId; correlationId",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "actorId": "string(255)",
+        "organizationId": "string(255)",
+        "resourceType": "string(100)",
+        "resourceId": "string(255)",
+        "action": "string(100)",
+        "correlationId": "string(255)",
+        "metadata": "string(50000)",
+        "createdAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "organizationId_createdAt_idx",
+          "attributes": [
+            "organizationId",
+            "createdAt"
+          ]
+        },
+        {
+          "key": "actorId_idx",
+          "attributes": [
+            "actorId"
+          ]
+        },
+        {
+          "key": "correlationId_idx",
+          "attributes": [
+            "correlationId"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "Platform API server (append-only writes; server-only reads).",
+      "localSchemaCompatibility": "Proposed missing-live table required by Platform API audit design.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm retention, redaction, and scoped read policy for institution admins.",
+      "notes": "Server-only Platform API audit trail."
+    },
+    {
+      "id": "payments",
+      "name": "Payments",
+      "status": "verified_live",
+      "purpose": "Institution-linked payment/financial records; server-only.",
+      "ownership": "institutionId; status; server-only design",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "institutionId": "string(255)",
+        "status": "string(50)",
+        "amount": "float",
+        "currency": "string(10)",
+        "reference": "string(255)",
+        "createdAt": "string(50)",
+        "updatedAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "institutionId_idx",
+          "attributes": [
+            "institutionId"
+          ]
+        },
+        {
+          "key": "status_idx",
+          "attributes": [
+            "status"
+          ]
+        }
+      ],
+      "tablePermissions": [],
+      "rowPermissions": {
+        "create": [],
+        "read": [],
+        "update": [],
+        "delete": []
+      },
+      "backendAuthorization": "Server-only finance/backend function must be explicitly authorized before any client exposure; no current function read path approved.",
+      "localSchemaCompatibility": "Compatible schema presence only; local application does not safely expose client payment reads.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm finance backend role/function and tenant ownership before exposing payments.",
+      "notes": "Financial data; server-only. Current broad client rules from setup scripts are not approved for staging."
+    },
+    {
+      "id": "lab_attempts",
+      "name": "Lab Attempts",
+      "status": "verified_live",
+      "purpose": "Owner-scoped OBD/PID lab exercise attempts and results.",
+      "ownership": "userId; moduleId; exerciseId",
+      "rowSecurityRequired": true,
+      "attributes": {
+        "userId": "string(255)",
+        "moduleId": "string(255)",
+        "exerciseId": "string(255)",
+        "score": "float",
+        "durationSec": "integer",
+        "mistakes": "integer",
+        "passed": "boolean",
+        "completedAt": "string(50)"
+      },
+      "proposedAttributes": {},
+      "indexes": [
+        {
+          "key": "userId_moduleId_idx",
+          "attributes": [
+            "userId",
+            "moduleId"
+          ]
+        },
+        {
+          "key": "userId_exerciseId_idx",
+          "attributes": [
+            "userId",
+            "exerciseId"
+          ]
+        }
+      ],
+      "tablePermissions": [
+        "create(\"users\")"
+      ],
+      "rowPermissions": {
+        "create": [
+          "users"
+        ],
+        "read": [
+          "user:<owner userId>"
+        ],
+        "update": [
+          "user:<owner userId>"
+        ],
+        "delete": [
+          "user:<owner userId>"
+        ]
+      },
+      "backendAuthorization": "Client owner CRUD per ACL; backend functions validate JWT/profile on AI/lab-adjacent actions.",
+      "localSchemaCompatibility": "Compatible with labService TablesDB fields; staging logical table ID lab_attempts configured through VITE_STAGING_LAB_ATTEMPTS_TABLE_ID.",
+      "missingAttributesOrIndexes": {
+        "missingLiveAttributes": [],
+        "missingLiveIndexes": "Not individually verified against live schema; indexes[] entries are staging index requirements to compare and apply after authorization."
+      },
+      "unresolvedOwnershipQuestions": "Confirm attempt identity and whether resets create new attempts or update one row.",
+      "notes": "Owner-only lab attempts; no table-level broad read."
+    }
+  ]
+}

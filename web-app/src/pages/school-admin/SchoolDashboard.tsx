@@ -3,7 +3,12 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useRole } from '../../hooks/useRole';
 import { profilesService } from '../../services/database/profiles';
-import { databaseService, COLLECTIONS, Query } from '../../services/database';
+import {
+  databaseService,
+  COLLECTIONS,
+  Query,
+  assignmentsService,
+} from '../../services/database';
 import { Permission, Role } from 'appwrite';
 import { UserProfile, Department, Program, LearningModule } from '../../types';
 import {
@@ -71,6 +76,7 @@ export const SchoolDashboard: React.FC = () => {
   const [academicsError, setAcademicsError] = useState<string | null>(null);
   const [academicsSuccess, setAcademicsSuccess] = useState<string | null>(null);
   const [creatingAcademic, setCreatingAcademic] = useState(false);
+  const [assigningInstructor, setAssigningInstructor] = useState(false);
 
   const loadCounts = async () => {
     if (!institutionId) return;
@@ -274,20 +280,27 @@ export const SchoolDashboard: React.FC = () => {
 
   const handleAssignInstructorCourse = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!institutionId || !instructorAssignment.instructorId || !instructorAssignment.courseId) return;
+    if (
+      !institutionId ||
+      !instructorAssignment.instructorId ||
+      !instructorAssignment.courseId ||
+      assigningInstructor
+    ) {
+      return;
+    }
 
+    setAssigningInstructor(true);
+    setError(null);
     try {
-      await databaseService.createDocument(COLLECTIONS.ASSIGNMENTS, {
-        title: 'Instructor Assignment',
-        description: 'Instructor assigned to this course by TVET Admin.',
-        courseId: instructorAssignment.courseId,
-        instructorId: instructorAssignment.instructorId,
-        institutionId,
-        dueDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-      });
+      await assignmentsService.assignInstructor(
+        instructorAssignment.instructorId,
+        instructorAssignment.courseId
+      );
       setInstructorAssignment({ instructorId: '', courseId: '' });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to assign instructor.');
+    } finally {
+      setAssigningInstructor(false);
     }
   };
 
@@ -527,10 +540,10 @@ export const SchoolDashboard: React.FC = () => {
                       <div className="md:col-span-2">
                         <button
                           type="submit"
-                          disabled={!institutionId}
+                          disabled={!institutionId || assigningInstructor}
                           className="inline-flex items-center gap-2 rounded-xl bg-brand-teal px-5 py-3 text-sm font-bold text-slate-950 transition-opacity disabled:opacity-50"
                         >
-                          Assign Instructor
+                          {assigningInstructor ? 'Assigning...' : 'Assign Instructor'}
                         </button>
                       </div>
                     </form>

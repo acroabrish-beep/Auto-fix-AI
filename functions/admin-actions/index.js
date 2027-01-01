@@ -15,10 +15,64 @@
     { "success": true, "data": { ... } }
 */
 
-const endpoint = process.env.APPWRITE_ENDPOINT || 'https://fra.cloud.appwrite.io/v1';
-const projectId = process.env.APPWRITE_PROJECT_ID;
-const apiKey = process.env.APPWRITE_API_KEY || process.env.AUTOFIX_APPWRITE_API_KEY;
-const databaseId = process.env.APPWRITE_DATABASE_ID || 'autofix-ai-db';
+// Environment isolation: APP_ENV=staging requires STAGING_APPWRITE_* values
+// and never falls back to production/legacy APPWRITE_* values or defaults.
+const APP_ENV = (process.env.APP_ENV || '').trim().toLowerCase();
+const IS_STAGING = APP_ENV === 'staging';
+function requiredStagingEnv(name) {
+  const value = (process.env[name] || '').trim();
+  if (!value) throw new Error(`Missing required staging environment variable: ${name}.`);
+  return value;
+}
+const endpoint = IS_STAGING
+  ? requiredStagingEnv('STAGING_APPWRITE_ENDPOINT')
+  : process.env.APPWRITE_ENDPOINT || 'https://fra.cloud.appwrite.io/v1';
+const projectId = IS_STAGING
+  ? requiredStagingEnv('STAGING_APPWRITE_PROJECT_ID')
+  : process.env.APPWRITE_PROJECT_ID;
+const apiKey = IS_STAGING
+  ? requiredStagingEnv('STAGING_APPWRITE_API_KEY')
+  : process.env.APPWRITE_API_KEY || process.env.AUTOFIX_APPWRITE_API_KEY;
+const databaseId = IS_STAGING
+  ? requiredStagingEnv('STAGING_APPWRITE_DATABASE_ID')
+  : process.env.APPWRITE_DATABASE_ID || 'autofix-ai-db';
+
+export const ALLOWED_ROLE_ASSIGNMENTS = Object.freeze([
+  'tvet_admin',
+  'department_admin',
+  'instructor',
+  'student',
+  'garage_admin',
+  'mechanic',
+]);
+export const ALLOWED_INSTITUTION_STATUSES = Object.freeze(['active', 'suspended', 'disabled']);
+export const ALLOWED_INSTITUTION_COLLECTIONS = Object.freeze(['schools', 'garages']);
+export const ALLOWED_APPLICATION_TYPES = Object.freeze(['school', 'garage']);
+
+const INACTIVE_PROFILE_STATUSES = new Set(['suspended', 'disabled', 'inactive']);
+
+export function isAllowedRoleAssignment(role) {
+  return typeof role === 'string' && ALLOWED_ROLE_ASSIGNMENTS.includes(role);
+}
+
+export function isAllowedInstitutionStatus(status) {
+  return typeof status === 'string' && ALLOWED_INSTITUTION_STATUSES.includes(status);
+}
+
+export function isAllowedApplicationType(type) {
+  return typeof type === 'string' && ALLOWED_APPLICATION_TYPES.includes(type);
+}
+
+function httpError(message, statusCode = 400) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+function text(value, maxLength = 255) {
+  if (typeof value !== 'string') return '';
+  return value.trim().slice(0, maxLength);
+}
 
 async function appwriteRequest(path, options = {}) {
   if (!projectId || !apiKey) {
@@ -47,14 +101,20 @@ async function appwriteRequest(path, options = {}) {
   }
 
   if (!response.ok) {
-    throw new Error(data?.message || data?.error || text || `Appwrite request failed with ${response.status}`);
+    const requestError = new Error(
+      data?.message || data?.error || text || `Appwrite request failed with ${response.status}`
+    );
+    requestError.statusCode =
+      response.status >= 400 && response.status < 500 ? response.status : 502;
+    throw requestError;
   }
 
   return data;
 }
 
 function queryEqual(field, value) {
-  return encodeURIComponent(`equal("${field}","${String(value).replace(/"/g, '\\"')}")`);
+  const values = Array.isArray(value) ? value.map((item) => String(item)) : [String(value)];
+  return encodeURIComponent(JSON.stringify({ method: 'equal', attribute: field, values }));
 }
 
 async function findProfile(userId) {
@@ -207,24 +267,20 @@ async function writeAuditLog(actorId, action, targetId, details) {
 }
 
 async function changeRole(payload) {
-  const { userId, role, actorId } = payload || {};
-  if (!userId || !role) throw new Error('userId and role are required.');
+  const userId = text(payload?.userId, 255);
+  const role = text(payload?.role, 50);
+  const actorId = payload?.actorId;
+  if (!userId || !role) throw httpError('userId and role are required.', 400);
 
-  const allowedRoles = [
-    'tvet_admin',
-    'department_admin',
-    'instructor',
-    'student',
-    'garage_admin',
-    'mechanic',
-  ];
-
-  if (!allowedRoles.includes(role)) {
-    throw new Error('This role is not allowed through the standard role assignment process.');
+  if (!isAllowedRoleAssignment(role)) {
+    throw httpError('This role is not allowed through the standard role assignment process.', 403);
   }
 
   const profile = await findProfile(userId);
-  if (!profile) throw new Error('Profile not found.');
+  if (!profile) throw httpError('Profile not found.', 404);
+  if (profile.role === 'global_admin') {
+    throw httpError('Global administrator roles cannot be changed through this action.', 403);
+  }
 
   await appwriteRequest(`/databases/${databaseId}/collections/profiles/documents/${profile.$id}`, {
     method: 'PATCH',
@@ -238,10 +294,13 @@ async function changeRole(payload) {
 }
 
 async function setProfileStatus(userId, status, actorId, action) {
-  if (!userId || !status) throw new Error('userId and status are required.');
+  if (!userId || !status) throw httpError('userId and status are required.', 400);
 
   const profile = await findProfile(userId);
-  if (!profile) throw new Error('Profile not found.');
+  if (!profile) throw httpError('Profile not found.', 404);
+  if (profile.role === 'global_admin' && status !== 'active') {
+    throw httpError('Global administrator accounts cannot be suspended through this action.', 403);
+  }
 
   await appwriteRequest(`/databases/${databaseId}/collections/profiles/documents/${profile.$id}`, {
     method: 'PATCH',
@@ -254,23 +313,40 @@ async function setProfileStatus(userId, status, actorId, action) {
   return { userId, status };
 }
 
+function validatePendingApplication(application) {
+  if (!isAllowedApplicationType(application?.type)) {
+    throw httpError('Unsupported application type.', 400);
+  }
+  if (typeof application?.applicantId !== 'string' || !application.applicantId.trim()) {
+    throw httpError('Application applicant is missing.', 400);
+  }
+  const currentStatus =
+    typeof application.status === 'string' ? application.status.trim().toLowerCase() : '';
+  if (currentStatus && currentStatus !== 'pending') {
+    throw httpError('Application has already been processed.', 409);
+  }
+  return application.type;
+}
+
 async function approveApplication(payload) {
-  const { applicationId, actorId } = payload || {};
-  if (!applicationId) throw new Error('applicationId is required.');
+  const applicationId = text(payload?.applicationId, 255);
+  const actorId = payload?.actorId;
+  if (!applicationId) throw httpError('applicationId is required.', 400);
 
   const application = await appwriteRequest(
-    `/databases/${databaseId}/collections/applications/documents/${applicationId}`
+    `/databases/${databaseId}/collections/applications/documents/${encodeURIComponent(applicationId)}`
   );
+  const type = validatePendingApplication(application);
 
-  const collectionId = application.type === 'garage' ? 'garages' : 'schools';
-  const ownerField = application.type === 'garage' ? 'ownerId' : 'adminId';
+  const collectionId = type === 'garage' ? 'garages' : 'schools';
+  const ownerField = type === 'garage' ? 'ownerId' : 'adminId';
 
   const created = await appwriteRequest(`/databases/${databaseId}/collections/${collectionId}/documents`, {
     method: 'POST',
     body: JSON.stringify({
       documentId: 'unique()',
       data: {
-        name: application.details || `${application.type} application`,
+        name: text(application.details, 255) || `${type} application`,
         location: '',
         [ownerField]: application.applicantId,
         status: 'active',
@@ -279,74 +355,99 @@ async function approveApplication(payload) {
     }),
   });
 
-  await appwriteRequest(`/databases/${databaseId}/collections/applications/documents/${applicationId}`, {
-    method: 'PATCH',
-    body: JSON.stringify({
-      data: { status: 'approved' },
-    }),
-  });
+  await appwriteRequest(
+    `/databases/${databaseId}/collections/applications/documents/${encodeURIComponent(applicationId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        data: { status: 'approved' },
+      }),
+    }
+  );
 
-  if (application.type === 'garage' && typeof application.applicantId === 'string') {
+  if (type === 'garage' && typeof application.applicantId === 'string') {
     await ensureGarageMembership(created.$id, application.applicantId, 'garage_owner', {
       name: application.details || 'Garage',
       status: 'active',
     });
   }
 
-  await writeAuditLog(actorId, 'approve_application', applicationId, `Approved ${application.type} application`);
-  return { applicationId, createdId: created.$id, type: application.type };
+  await writeAuditLog(actorId, 'approve_application', applicationId, `Approved ${type} application`);
+  return { applicationId, createdId: created.$id, type };
 }
 
 async function rejectApplication(payload) {
-  const { applicationId, actorId } = payload || {};
-  if (!applicationId) throw new Error('applicationId is required.');
+  const applicationId = text(payload?.applicationId, 255);
+  const actorId = payload?.actorId;
+  if (!applicationId) throw httpError('applicationId is required.', 400);
 
-  await appwriteRequest(`/databases/${databaseId}/collections/applications/documents/${applicationId}`, {
-    method: 'PATCH',
-    body: JSON.stringify({
-      data: { status: 'rejected' },
-    }),
-  });
+  const application = await appwriteRequest(
+    `/databases/${databaseId}/collections/applications/documents/${encodeURIComponent(applicationId)}`
+  );
+  validatePendingApplication(application);
+
+  await appwriteRequest(
+    `/databases/${databaseId}/collections/applications/documents/${encodeURIComponent(applicationId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        data: { status: 'rejected' },
+      }),
+    }
+  );
 
   await writeAuditLog(actorId, 'reject_application', applicationId, 'Rejected application');
   return { applicationId, status: 'rejected' };
 }
 
 async function setInstitutionStatus(payload) {
-  const { collectionId, id, status, actorId } = payload || {};
+  const collectionId = text(payload?.collectionId, 50);
+  const id = text(payload?.id, 255);
+  const status = text(payload?.status, 50);
+  const actorId = payload?.actorId;
   if (!collectionId || !id || !status) {
-    throw new Error('collectionId, id, and status are required.');
+    throw httpError('collectionId, id, and status are required.', 400);
   }
-  if (!['schools', 'garages'].includes(collectionId)) {
-    throw new Error('Only schools and garages can be updated.');
+  if (!ALLOWED_INSTITUTION_COLLECTIONS.includes(collectionId)) {
+    throw httpError('Only schools and garages can be updated.', 400);
+  }
+  if (!isAllowedInstitutionStatus(status)) {
+    throw httpError('Unsupported institution status.', 400);
   }
 
-  await appwriteRequest(`/databases/${databaseId}/collections/${collectionId}/documents/${id}`, {
-    method: 'PATCH',
-    body: JSON.stringify({
-      data: { status },
-    }),
-  });
+  await appwriteRequest(
+    `/databases/${databaseId}/collections/${collectionId}/documents/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        data: { status },
+      }),
+    }
+  );
 
   await writeAuditLog(actorId, 'set_institution_status', id, `Set ${collectionId} ${id} to ${status}`);
   return { collectionId, id, status };
 }
 
 async function createInstitution(payload) {
-  const { name, location, type, adminEmail, actorId } = payload || {};
+  const name = text(payload?.name, 255);
+  const location = text(payload?.location, 255);
+  const type = text(payload?.type, 50);
+  const adminEmail = text(payload?.adminEmail, 255).toLowerCase();
+  const actorId = payload?.actorId;
   if (!name || !type || !adminEmail) {
-    throw new Error('name, type, and adminEmail are required.');
+    throw httpError('name, type, and adminEmail are required.', 400);
   }
-  if (!['school', 'garage'].includes(type)) {
-    throw new Error('type must be either "school" or "garage".');
+  if (!isAllowedApplicationType(type)) {
+    throw httpError('type must be either "school" or "garage".', 400);
   }
 
   const profiles = await appwriteRequest(
     `/databases/${databaseId}/collections/profiles/documents?queries[]=${queryEqual('email', adminEmail)}&limit=1`
   );
   const adminProfile = profiles?.documents?.[0];
-  if (!adminProfile) {
-    throw new Error(`No profile found for email: ${adminEmail}`);
+  if (!adminProfile || typeof adminProfile.userId !== 'string' || !adminProfile.userId.trim()) {
+    throw httpError('No profile found for the provided admin email.', 404);
   }
 
   const collectionId = type === 'garage' ? 'garages' : 'schools';
@@ -358,8 +459,8 @@ async function createInstitution(payload) {
     body: JSON.stringify({
       documentId: 'unique()',
       data: {
-        name: name.trim(),
-        location: (location || '').trim(),
+        name,
+        location,
         [ownerField]: adminProfile.userId,
         status: 'active',
       },
@@ -382,7 +483,7 @@ async function createInstitution(payload) {
 
   if (type === 'garage' && typeof adminProfile.userId === 'string') {
     await ensureGarageMembership(created.$id, adminProfile.userId, 'garage_owner', {
-      name: name.trim(),
+      name,
       status: 'active',
     });
   }
@@ -426,6 +527,11 @@ export default async (context) => {
     if (!actorProfile || actorProfile.role !== 'global_admin') {
       return res.json({ error: 'Global admin access required.' }, 403);
     }
+    const actorStatus =
+      typeof actorProfile.status === 'string' ? actorProfile.status.trim().toLowerCase() : '';
+    if (INACTIVE_PROFILE_STATUSES.has(actorStatus)) {
+      return res.json({ error: 'Your account is not active.' }, 403);
+    }
 
     log(`Admin action: ${action} by ${actorId}`);
 
@@ -458,7 +564,11 @@ export default async (context) => {
 
     return res.json({ success: true, data: result });
   } catch (err) {
+    const status = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
     error(err?.message || 'Admin action failed.');
-    return res.json({ error: err?.message || 'Admin action failed.' }, 500);
+    if (status >= 400 && status < 500 && typeof err?.message === 'string' && err.message) {
+      return res.json({ error: err.message }, status);
+    }
+    return res.json({ error: 'Admin action failed.' }, 500);
   }
 };
