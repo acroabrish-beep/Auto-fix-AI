@@ -34,6 +34,13 @@ export const DEFAULT_STAGING_LAB_ATTEMPTS_TABLE_ID = 'lab_attempts';
 // for legacy/non-staging compatibility and is never used by staging config.
 const LEGACY_LAB_ATTEMPTS_TABLE_ID = '6b08396d0033f89c9fc8';
 
+// Public Appwrite Function identifier for the existing diagnostic-ai Function.
+// Production builds should provide VITE_APPWRITE_DIAGNOSTIC_FUNCTION_ID, but a
+// missing build-time variable previously broke diagnostics in Preview/Vercel
+// deployments. This compatibility fallback is restricted to production builds;
+// staging must never fall back to production identifiers.
+const PRODUCTION_DIAGNOSTIC_FUNCTION_ID = '6a7743a8001a7c995501';
+
 export interface AppwriteRuntimeConfig {
   environment: AppEnvironment;
   endpoint: string;
@@ -167,7 +174,13 @@ export function resolveAppwriteFunctionId(
 ): string {
   const environment = resolveAppEnvironment(env);
   const prefix = environment === 'staging' ? 'VITE_STAGING_APPWRITE_' : 'VITE_APPWRITE_';
-  return readString(env, `${prefix}${FUNCTION_ID_KEYS[key]}`);
+  const configured = readString(env, `${prefix}${FUNCTION_ID_KEYS[key]}`);
+  if (configured) return configured;
+
+  if (environment === 'production' && key === 'diagnostic') {
+    return PRODUCTION_DIAGNOSTIC_FUNCTION_ID;
+  }
+  return '';
 }
 
 /**

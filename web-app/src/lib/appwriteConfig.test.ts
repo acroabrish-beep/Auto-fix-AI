@@ -143,4 +143,20 @@ describe('appwriteConfig environment separation', () => {
     expect(resolveAdminActionFunctionId(env)).toBe('legacy-diagnostic-fn');
     expect(resolveAppwriteFunctionId('chat', env)).toBe('');
   });
+
+  it('falls back to the production diagnostic function ID when the build variable is missing', () => {
+    const productionEnv = { MODE: 'production' };
+    expect(resolveAppwriteFunctionId('diagnostic', productionEnv)).toBe('6a7743a8001a7c995501');
+    expect(resolveAdminActionFunctionId(productionEnv)).toBe('6a7743a8001a7c995501');
+  });
+
+  it('never uses the production diagnostic fallback in staging or development', () => {
+    expect(
+      resolveAppwriteFunctionId('diagnostic', {
+        VITE_APP_ENV: 'staging',
+        VITE_STAGING_APPWRITE_DIAGNOSTIC_FUNCTION_ID: '',
+      })
+    ).toBe('');
+    expect(resolveAppwriteFunctionId('diagnostic', { MODE: 'development' })).toBe('');
+  });
 });
