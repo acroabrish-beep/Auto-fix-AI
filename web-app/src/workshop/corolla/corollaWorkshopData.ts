@@ -197,6 +197,7 @@ export type CorollaWorkshopMode =
   | 'lubrication'
   | 'air'
   | 'electrical'
+  | 'electricalTwin'
   | 'brakes'
   | 'suspension'
   | 'undercarriage'
@@ -224,6 +225,7 @@ export const COROLLA_WORKSHOP_MODES: readonly CorollaWorkshopModeDefinition[] = 
   { id: 'lubrication', label: 'Lubrication System', shortLabel: 'Lubrication', description: 'Lubrication service training.', targetSystem: 'lubrication' },
   { id: 'air', label: 'Air Intake', shortLabel: 'Air intake', description: 'Intake path training.', targetSystem: 'air_intake' },
   { id: 'electrical', label: 'Electrical System', shortLabel: 'Electrical', description: 'Starting and charging training.', targetSystem: 'electrical' },
+  { id: 'electricalTwin', label: 'Electrical Twin', shortLabel: 'Twin', description: 'Shared interactive starting/charging schematic, tests, faults and repair verification.' },
   { id: 'brakes', label: 'Brakes', shortLabel: 'Brakes', description: 'Brake system training.', targetSystem: 'brakes' },
   { id: 'suspension', label: 'Suspension', shortLabel: 'Suspension', description: 'Suspension and steering training.', targetSystem: 'suspension' },
   { id: 'undercarriage', label: 'Undercarriage', shortLabel: 'Underbody', description: 'Underbody and lift-point orientation.', targetSystem: 'suspension' },

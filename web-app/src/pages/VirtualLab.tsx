@@ -348,15 +348,25 @@ export const VirtualLab = () => {
               </p>
             </div>
           </div>
-          <Button
-            variant="ghost"
-            className="shrink-0 gap-2 text-slate-300 hover:text-white"
-            onClick={() => navigate(`/learning/${moduleId}`)}
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span className="hidden sm:inline">{t('lab.back_module')}</span>
-            <span className="sm:hidden">{t('lab.back')}</span>
-          </Button>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              variant="ghost"
+              className="gap-2 text-slate-300 hover:text-white"
+              onClick={() => navigate('/electrical-twin')}
+            >
+              <span className="hidden sm:inline">Electrical Twin</span>
+              <span className="sm:hidden">Twin</span>
+            </Button>
+            <Button
+              variant="ghost"
+              className="shrink-0 gap-2 text-slate-300 hover:text-white"
+              onClick={() => navigate(`/learning/${moduleId}`)}
+            >
+              <ArrowLeft className="h-4 w-4" />
+              <span className="hidden sm:inline">{t('lab.back_module')}</span>
+              <span className="sm:hidden">{t('lab.back')}</span>
+            </Button>
+          </div>
         </div>
       </header>
 

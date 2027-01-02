@@ -268,6 +268,16 @@ export function LabEngine() {
             <Box size={16} />
             {t('lab.open_3d_workshop', { defaultValue: '3D Workshop' })}
           </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => navigate('/electrical-twin')}
+            className="gap-2"
+          >
+            <Zap size={16} />
+            {t('lab.open_electrical_twin', { defaultValue: 'Electrical Twin' })}
+          </Button>
           <div className="flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-2 text-sm">
             <Clock3 size={17} />
             <span>{Math.floor(elapsedSec / 60)}:{String(elapsedSec % 60).padStart(2, '0')}</span>

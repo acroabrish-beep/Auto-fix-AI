@@ -96,6 +96,25 @@ export const WorkshopSelectorPage: React.FC = () => {
               </li>
             ))}
           </ul>
+
+          <div className="rounded-2xl border border-cyan-400/30 bg-gradient-to-b from-cyan-500/10 to-slate-900/70 p-5">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-cyan-300">
+              Shared training module
+            </p>
+            <h2 className="mt-1 text-lg font-bold text-white">Electrical Circuit Twin</h2>
+            <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-300">
+              Compare the Vitz XP130 and Corolla 2004 starting/charging circuits in one interactive
+              schematic with simulated measurements, fault injection, repair verification,
+              deterministic explanations and session assessment.
+            </p>
+            <Link
+              to="/electrical-twin"
+              className="mt-4 inline-flex items-center gap-2 rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-3 py-2 text-xs font-bold text-cyan-50 transition hover:bg-cyan-400/20"
+            >
+              Open shared electrical twin
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          </div>
         </section>
       </main>
     </div>

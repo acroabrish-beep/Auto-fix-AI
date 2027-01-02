@@ -22,6 +22,7 @@ import {
   CorollaWiringPanel,
 } from './CorollaChassisPanels';
 import { CorollaDashboardPanel, CorollaOscilloscopePanel } from './CorollaDashboardPanel';
+import { CorollaElectricalTwinPanel } from './CorollaElectricalTwinPanel';
 
 export const CorollaModePanel: React.FC<CorollaModePanelProps> = (props) => {
   switch (props.mode) {
@@ -43,6 +44,8 @@ export const CorollaModePanel: React.FC<CorollaModePanelProps> = (props) => {
       return <CorollaAirIntakePanel {...props} />;
     case 'electrical':
       return <CorollaElectricalPanel {...props} />;
+    case 'electricalTwin':
+      return <CorollaElectricalTwinPanel {...props} />;
     case 'brakes':
       return <CorollaBrakesPanel {...props} />;
     case 'suspension':

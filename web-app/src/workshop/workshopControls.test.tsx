@@ -82,6 +82,25 @@ describe('3D scene controls UI', () => {
     expect(screen.getByTestId('mock-scene').getAttribute('data-reset')).toBe('1');
   });
 
+  it('opens the shared circuit twin and maps a schematic node to the Vitz 3D scene', async () => {
+    renderPage();
+    await screen.findByTestId('mock-scene');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Circuit twin' }));
+    const workbench = await screen.findByTestId('shared-electrical-workbench', {}, { timeout: 5000 });
+    expect(workbench.getAttribute('data-vehicle-id')).toBe('vitz-xp130');
+
+    const batteryPositiveNode = workbench.querySelector('[data-node-id="BAT_POS"]');
+    expect(batteryPositiveNode).toBeTruthy();
+    fireEvent.click(batteryPositiveNode as Element);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-scene').getAttribute('data-selected')).toBe(
+        'batteryPositive',
+      );
+    });
+  });
+
   it('toggles component visibility without mutating other controls and shows all again', async () => {
     renderPage();
     await screen.findByTestId('mock-scene');

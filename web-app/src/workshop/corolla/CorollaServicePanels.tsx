@@ -560,6 +560,13 @@ export const CorollaElectricalPanel: React.FC<CorollaModePanelProps> = ({
         >
           Wiring Harness View
         </button>
+        <button
+          type="button"
+          onClick={() => onSetMode('electricalTwin')}
+          className="rounded-md border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-400/20"
+        >
+          Open Shared Electrical Twin
+        </button>
       </div>
       <p className="mt-2 text-[10px] leading-relaxed text-slate-400">
         Circuit 52 covers Starting and Ignition; Circuit 56 covers Charging; Circuit 58 reuses the

@@ -138,6 +138,22 @@ describe('CorollaWorkshopPage', () => {
     );
   });
 
+  it('opens the shared electrical twin and maps a schematic selection to the Corolla 3D scene', () => {
+    render(<CorollaWorkshopPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Electrical Twin' }));
+    const workbench = screen.getByTestId('shared-electrical-workbench');
+    expect(workbench.getAttribute('data-vehicle-id')).toBe('corolla-zze130');
+
+    const batteryNode = workbench.querySelector('[data-node-id="BAT_POS"]');
+    expect(batteryNode).toBeTruthy();
+    fireEvent.click(batteryNode as Element);
+
+    expect(lastSceneProps().selectedId).toBe('cor_start_battery');
+    expect(lastSceneProps().focusComponentId).toBe('cor_start_battery');
+    expect(lastSceneProps().focusTrigger).toBeGreaterThan(0);
+  });
+
   it('runs the five-state engine workflow with cranking timer, interlock and throttle', () => {
     vi.useFakeTimers();
     try {

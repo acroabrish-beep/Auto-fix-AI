@@ -249,12 +249,20 @@ export const Corolla2004Diagnostics: React.FC = () => {
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
         <header className="space-y-3">
-          <a
-            href="/workshop/corolla-2004"
-            className="inline-flex items-center gap-1 text-xs font-medium text-cyan-300 hover:text-cyan-200"
-          >
-            ← Back to Toyota Corolla 2004–2008 workshop
-          </a>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <a
+              href="/workshop/corolla-2004"
+              className="inline-flex items-center gap-1 text-xs font-medium text-cyan-300 hover:text-cyan-200"
+            >
+              ← Back to Toyota Corolla 2004–2008 workshop
+            </a>
+            <a
+              href="/electrical-twin?vehicle=corolla-zze130"
+              className="inline-flex items-center gap-1 text-xs font-medium text-amber-300 hover:text-amber-200"
+            >
+              Open shared Electrical Circuit Twin →
+            </a>
+          </div>
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <h1 className="text-2xl font-bold text-white sm:text-3xl">

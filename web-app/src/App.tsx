@@ -95,6 +95,7 @@ const CorollaWorkshopPage = React.lazy(() => import('./workshop/corolla/CorollaW
 const CampusDashboard = React.lazy(() => import('./pages/campus/CampusDashboard'));
 const CampusTutor = React.lazy(() => import('./pages/campus/CampusTutor'));
 const Corolla2004Diagnostics = React.lazy(() => import('./pages/diagnostics/Corolla2004Diagnostics'));
+const ElectricalTwinPage = React.lazy(() => import('./pages/ElectricalTwinPage'));
 const CampusWorkshop = React.lazy(() => import('./pages/campus/CampusWorkshop'));
 
 function RouteFallback() {
@@ -280,6 +281,27 @@ function App() {
           }
         />
         <Route path="/workshop/corolla" element={<Navigate to="/workshop/corolla-2004" replace />} />
+
+        <Route
+          path="/electrical-twin"
+          element={
+            <ProtectedRoute>
+              <React.Suspense
+                fallback={
+                  <div className="flex min-h-screen items-center justify-center bg-[#060b13] text-sm text-slate-300">
+                    Loading shared electrical twin…
+                  </div>
+                }
+              >
+                <ElectricalTwinPage />
+              </React.Suspense>
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/workshop/electrical-twin"
+          element={<Navigate to="/electrical-twin" replace />}
+        />
 
         <Route
           path="/lab/:moduleId"
