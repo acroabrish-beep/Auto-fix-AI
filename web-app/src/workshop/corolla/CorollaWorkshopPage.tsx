@@ -476,7 +476,13 @@ export const CorollaWorkshopPage: React.FC = () => {
   );
 
   useEffect(() => {
-    if (selectedId && components.some((component) => component.id === selectedId)) return;
+    if (
+      selectedId &&
+      (components.some((component) => component.id === selectedId) ||
+        isCorollaHarnessSelection(selectedId))
+    ) {
+      return;
+    }
     const fallback = components.find((component) => component.id === 'cor_eng_1zzfe') ?? components[0] ?? null;
     setSelectedId(fallback ? fallback.id : null);
   }, [components, selectedId]);
@@ -692,6 +698,33 @@ export const CorollaWorkshopPage: React.FC = () => {
     }
   };
 
+  const selectSceneEntity = (sceneId: string): void => {
+    if (components.some((component) => component.id === sceneId)) {
+      selectComponent(sceneId);
+      focusOnComponent(sceneId);
+      return;
+    }
+    const branch = getCorollaHarnessBranch(sceneId);
+    const connector = getCorollaHarnessConnector(sceneId);
+    setSelectedId(sceneId);
+    if (branch) {
+      setActiveSystem('electrical');
+      markWorkflowStep(
+        'wf_inspect_harness',
+        'select_wire_3d',
+        `${branch.shortName} selected from the shared electrical twin.`,
+      );
+    }
+    if (connector) {
+      markWorkflowStep(
+        'wf_inspect_harness',
+        'select_connector_3d',
+        `${connector.shortName} selected from the shared electrical twin.`,
+      );
+    }
+    focusOnComponent(sceneId);
+  };
+
   const revealComponent = (componentId: string, cameraPreset?: CorollaCameraPreset): void => {
     if (!components.some((component) => component.id === componentId)) return;
     selectComponent(componentId);
@@ -770,6 +803,10 @@ export const CorollaWorkshopPage: React.FC = () => {
         'open_engine_service',
         'Engine Service opened — use Key ON, prepare the interlock and press Key START.',
       );
+    }
+    if (nextMode === 'electricalTwin') {
+      setActiveSystem('electrical');
+      return;
     }
     const definition = COROLLA_WORKSHOP_MODES.find((item) => item.id === nextMode);
     if (!definition?.targetSystem) return;
@@ -1125,6 +1162,7 @@ export const CorollaWorkshopPage: React.FC = () => {
     onRevealComponent: revealComponent,
     onRequestPreset: requestCameraPreset,
     onSelectComponent: selectComponent,
+    onSelectSceneEntity: selectSceneEntity,
     onRequestViewMode: requestViewMode,
     onOpenWiringHarness: () => enterWiringHarnessView(false),
     onSelectWorkflow: selectWorkflow,
@@ -1169,6 +1207,12 @@ export const CorollaWorkshopPage: React.FC = () => {
               className="rounded-md border border-white/10 bg-slate-900/80 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-slate-800"
             >
               Vitz XP130 workshop
+            </a>
+            <a
+              href="/electrical-twin?vehicle=corolla-zze130"
+              className="rounded-md border border-cyan-400/40 bg-cyan-400/10 px-2.5 py-1.5 text-[11px] font-medium text-cyan-100 hover:bg-cyan-400/20"
+            >
+              Electrical Twin
             </a>
             <a
               href="/workshop/corolla-2004/diagnostics"

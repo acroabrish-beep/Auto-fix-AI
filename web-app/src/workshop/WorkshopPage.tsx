@@ -145,6 +145,11 @@ const GuidedWorkshopPanel = React.lazy(() =>
 const DzireSimulatorPanel = React.lazy(() =>
   import('./DzireSimulatorPanel').then((module) => ({ default: module.DzireSimulatorPanel })),
 );
+const SharedElectricalWorkbench = React.lazy(() =>
+  import('./electrical/SharedElectricalWorkbench').then((module) => ({
+    default: module.SharedElectricalWorkbench,
+  })),
+);
 // The 2D lab is only the fallback when WebGL is unavailable.
 const LabEngine = React.lazy(() =>
   import('../pages/LabEngine').then((module) => ({ default: module.LabEngine })),
@@ -169,6 +174,7 @@ type WorkshopMode =
   | 'oil'
   | 'diagnostics'
   | 'multimeter'
+  | 'electrical'
   | 'dashboard'
   | 'oscilloscope'
   | 'sensors'
@@ -182,6 +188,7 @@ const MODES: Array<{ id: WorkshopMode; label: string; icon: React.ReactNode }> =
   { id: 'oil', label: 'Oil change', icon: <Droplets className="h-4 w-4" /> },
   { id: 'diagnostics', label: 'Diagnostics', icon: <Gauge className="h-4 w-4" /> },
   { id: 'multimeter', label: 'Multimeter', icon: <Zap className="h-4 w-4" /> },
+  { id: 'electrical', label: 'Circuit twin', icon: <Zap className="h-4 w-4" /> },
   { id: 'dashboard', label: 'Dashboard', icon: <Gauge className="h-4 w-4" /> },
   { id: 'oscilloscope', label: 'Oscilloscope', icon: <ScanLine className="h-4 w-4" /> },
   { id: 'sensors', label: 'Sensors', icon: <CircleDot className="h-4 w-4" /> },
@@ -869,6 +876,11 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
       setOpenHood(false);
       setActiveSystem('engine');
     } else if (next === 'inspect' || next === 'multimeter') {
+      setCameraView('engine');
+      setOpenHood(true);
+      setXray(false);
+      setActiveSystem('electrical');
+    } else if (next === 'electrical') {
       setCameraView('engine');
       setOpenHood(true);
       setXray(false);
@@ -3054,6 +3066,37 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
         </div>
       );
     }
+    if (mode === 'electrical') {
+      return (
+        <div className="rounded-2xl border border-white/10 bg-[#0b1520] p-3">
+          <Suspense
+            fallback={
+              <div className="p-2 text-[10px] text-slate-400">Loading shared electrical twin…</div>
+            }
+          >
+            <SharedElectricalWorkbench
+              vehicleId="vitz-xp130"
+              language={langCode === 'am' ? 'am' : 'en'}
+              selectedSceneId={selectedPart}
+              onSelectSceneObject={(selection) => {
+                const mapped =
+                  selection.sceneObjectIds.find((id) =>
+                    Boolean(getWorkshopPart(id as WorkshopPartId)),
+                  ) ??
+                  (selection.kind === 'wire' && selection.harnessRouteIds.length > 0
+                    ? selection.harnessRouteIds.some((id) => /ground/i.test(id))
+                      ? 'engineGround'
+                      : 'mainHarness'
+                    : undefined);
+                if (!mapped) return;
+                handleSelectPart(mapped as WorkshopPartId, 'list');
+                setFocusCameraTrigger((value) => value + 1);
+              }}
+            />
+          </Suspense>
+        </div>
+      );
+    }
     if (mode === 'dzire') {
       return (
         <Suspense
@@ -3092,6 +3135,12 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
                 className="rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200"
               >
                 <ArrowLeft className="mr-1 inline h-3.5 w-3.5" /> 2D lab
+              </Link>
+              <Link
+                to="/electrical-twin?vehicle=vitz-xp130"
+                className="rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-3 py-2 text-xs font-semibold text-cyan-100"
+              >
+                Electrical Twin
               </Link>
               <Link
                 to="/dashboard"
@@ -3161,6 +3210,12 @@ export function WorkshopPage({ forceWebGL }: WorkshopPageProps): React.ReactElem
             className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
           >
             <ArrowLeft className="h-3.5 w-3.5" /> 2D lab
+          </Link>
+          <Link
+            to="/electrical-twin?vehicle=vitz-xp130"
+            className="rounded-lg border border-cyan-400/40 bg-cyan-400/10 px-3 py-2 text-xs font-semibold text-cyan-100 hover:bg-cyan-400/20"
+          >
+            Electrical Twin
           </Link>
           <Link
             to="/dashboard"

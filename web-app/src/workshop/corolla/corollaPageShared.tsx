@@ -123,6 +123,8 @@ export interface CorollaModePanelProps {
   audio?: UseEngineAudioResult;
   /** Select and focus a component in 3D (used by the oscilloscope channel sync). */
   onFocusComponent?: (componentId: string) => void;
+  /** Select a component, harness branch or connector mapped from the shared electrical twin schematic. */
+  onSelectSceneEntity?: (sceneEntityId: string) => void;
   /** Freeze-frame-style snapshot captured when a simulated fault is selected. */
   diagnosticFreezeFrame?: DiagnosticFreezeFrame | null;
 }
